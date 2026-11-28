@@ -46,15 +46,15 @@ python -c "import torch; print(torch.__version__); print(torch.cuda.is_available
 
 ## Dataset Paths
 
-The training script resolves the dataset relative to the project directory:
+Training scripts read the prepared dataset relative to the project directory:
 
 ```python
-DATASET_ROOT = PROJECT_ROOT / "dataset" / "original"
-LABELS_CSV = DATASET_ROOT / "trainLabels.csv"
-IMAGES_DIR = DATASET_ROOT / "train"
+DATASET_ROOT = PROJECT_ROOT / "dataset" / "clean_768"
+LABELS_CSV = DATASET_ROOT / "labels.csv"
+IMAGES_DIR = DATASET_ROOT / "images"
 ```
 
-Place the data in:
+The download step stores the untouched Kaggle files in:
 
 ```text
 dataset/original/trainLabels.csv
@@ -112,7 +112,7 @@ Build (or incrementally update) the cleaned dataset from the Kaggle images:
 python scripts/prepare_dataset.py
 ```
 
-It writes `dataset/clean_768/images/` (cropped, 768x768) and `dataset/clean_768/labels.csv`, and never modifies the originals. Which images are kept is defined by `metadata/manifest.csv`: 30,484 of 35,126 images remain after removing those with poor quality (EyeQ labels, a quality model and manual review).
+It writes `dataset/clean_768/images/` (cropped, 768x768) and `dataset/clean_768/labels.csv`, and never modifies the originals. Which images are kept is defined by `metadata/manifest.csv`: 30,484 of 35,126 images remain after removing those with poor quality (EyeQ labels, a quality model and manual review). Training scripts use the `split` column in this labels file directly, so all experiments share the same patient-level train/validation/test assignment.
 
 For training, use `dataset/clean_768/images` and `dataset/clean_768/labels.csv`, and take the train/val/test split from the `split` column instead of splitting again.
 

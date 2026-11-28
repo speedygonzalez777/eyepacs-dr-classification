@@ -34,7 +34,7 @@ from src.dinov3_linear_probe_model import (
     print_parameter_summary,
 )
 from src.preprocessing import preprocess_crop_clahe_resize
-from src.splits import create_patient_level_split
+from src.splits import load_prepared_labels
 
 
 DATASET_ROOT = PROJECT_ROOT / "dataset" / "clean_768"
@@ -124,14 +124,7 @@ def create_processor() -> AutoImageProcessor:
 
 
 def create_split_dataframes() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    labels_df = pd.read_csv(LABELS_CSV)
-    labels_df = create_patient_level_split(
-        labels_df,
-        train_size=0.70,
-        val_size=0.15,
-        test_size=0.15,
-        random_seed=RANDOM_SEED,
-    )
+    labels_df = load_prepared_labels(LABELS_CSV)
 
     train_df = labels_df[labels_df["split"] == "train"].copy()
     val_df = labels_df[labels_df["split"] == "val"].copy()

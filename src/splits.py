@@ -1,5 +1,42 @@
+from pathlib import Path
+
 import pandas as pd
 from sklearn.model_selection import train_test_split
+
+SPLIT_NAMES = ("train", "val", "test")
+
+
+def load_prepared_labels(labels_path: Path) -> pd.DataFrame:
+    labels_df = pd.read_csv(labels_path, dtype={"patient_id": str})
+    required_columns = ("image", "level", "binary_label", "patient_id", "split")
+    missing_columns = set(required_columns).difference(labels_df.columns)
+    if missing_columns:
+        raise ValueError(
+            f"{labels_path} is missing required columns: {sorted(missing_columns)}"
+        )
+
+    if labels_df[list(required_columns)].isna().any().any():
+        raise ValueError(f"{labels_path} contains missing values in required columns")
+
+    invalid_splits = labels_df.loc[
+        ~labels_df["split"].isin(SPLIT_NAMES), "split"
+    ].drop_duplicates().tolist()
+    if invalid_splits:
+        raise ValueError(f"{labels_path} contains invalid split values: {invalid_splits}")
+
+    missing_splits = [split for split in SPLIT_NAMES if not labels_df["split"].eq(split).any()]
+    if missing_splits:
+        raise ValueError(f"{labels_path} has no rows for splits: {missing_splits}")
+
+    patient_split_counts = labels_df.groupby("patient_id")["split"].nunique()
+    patients_in_multiple_splits = patient_split_counts[patient_split_counts > 1]
+    if not patients_in_multiple_splits.empty:
+        raise ValueError(
+            f"{labels_path} assigns patients to multiple splits: "
+            f"{patients_in_multiple_splits.index[:5].tolist()}"
+        )
+
+    return labels_df
 
 
 def add_eye_metadata(labels_df: pd.DataFrame) -> pd.DataFrame:

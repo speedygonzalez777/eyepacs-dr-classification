@@ -2,8 +2,8 @@
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import sys
 from pathlib import Path
-from shutil import copyfile
 
 import numpy as np
 import pandas as pd
@@ -14,14 +14,26 @@ from torch.nn import functional as F
 from torch.utils.tensorboard import SummaryWriter
 from torchvision.models import ConvNeXt_Tiny_Weights, convnext_tiny
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from scripts.train_transfer_learning import (
-    EVALUATION_THRESHOLD, FIVE_CLASS_CONFIGS, IMAGES_DIR, MIN_DELTA_VAL_LOSS, RESULTS_DIR, TINY_CONFIG,
-    calculate_binary_metrics, create_dataloader, create_optimizer, set_seed, train_one_epoch,
+    EVALUATION_THRESHOLD,
+    FIVE_CLASS_CONFIGS,
+    IMAGES_DIR,
+    LABELS_CSV,
+    MIN_DELTA_VAL_LOSS,
+    TINY_CONFIG,
+    calculate_binary_metrics,
+    create_dataloader,
+    create_optimizer,
+    set_seed,
+    train_one_epoch,
 )
+from src.splits import load_prepared_labels
 
 GRADES = (0, 1, 2, 3, 4)
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-REFERENCE_SPLIT = PROJECT_ROOT / "metadata" / "convnext_tiny_regularized_split.csv"
 
 
 def create_grade_model() -> nn.Module:
@@ -91,10 +103,12 @@ def run_five_class(output_dir: Path, experiment: str = "convnext_tiny_5class") -
     set_seed(config.random_seed)
     output_dir.mkdir(parents=True, exist_ok=False)
     manifest = output_dir / "split.csv"
-    copyfile(REFERENCE_SPLIT, manifest)
-    rows = pd.read_csv(manifest, dtype={"patient_id": str})
+    rows = load_prepared_labels(LABELS_CSV)
     if not rows["level"].isin(GRADES).all():
-        raise ValueError("The saved split contains an invalid EyePACS grade.")
+        raise ValueError(f"{LABELS_CSV} contains an invalid EyePACS grade.")
+    rows[["image", "patient_id", "level", "binary_label", "split"]].to_csv(
+        manifest, index=False, lineterminator="\n"
+    )
     train = create_dataloader(rows, "train", config, use_grade_labels=True)
     val = create_dataloader(rows, "val", config, use_grade_labels=True)
 
@@ -110,7 +124,7 @@ def run_five_class(output_dir: Path, experiment: str = "convnext_tiny_5class") -
         "checkpoint_monitor": "val_binary_bce", "early_stopping_monitor": "val_binary_bce",
         "min_delta_binary_bce": MIN_DELTA_VAL_LOSS, "binary_threshold": EVALUATION_THRESHOLD,
         "data": {"images_dir": str(IMAGES_DIR), "split_manifest": manifest.name,
-                 "source_split": str(REFERENCE_SPLIT), "split_sha256": sha256(manifest.read_bytes()).hexdigest(),
+                 "source_split": str(LABELS_CSV), "split_sha256": sha256(manifest.read_bytes()).hexdigest(),
                  "augmentation_splits": ["train"]},
     }
     (output_dir / "config.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")

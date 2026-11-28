@@ -25,7 +25,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.dataset import EyePACSDataset
 from src.numerical_checks import BatchChecks
-from src.splits import create_patient_level_split
+from src.splits import load_prepared_labels
 from src.transfer_learning_model import (
     configure_convnext_classifier_dropout,
     configure_convnext_partial_finetuning,
@@ -49,13 +49,12 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 
-DATASET_ROOT = PROJECT_ROOT / "dataset" / "original"
-LABELS_CSV = DATASET_ROOT / "trainLabels.csv"
-IMAGES_DIR = DATASET_ROOT / "train"
+DATASET_ROOT = PROJECT_ROOT / "dataset" / "clean_768"
+LABELS_CSV = DATASET_ROOT / "labels.csv"
+IMAGES_DIR = DATASET_ROOT / "images"
 
 RESULTS_DIR = PROJECT_ROOT / "results" / "transfer_learning"
 RUN_NAME = "convnext_large_crop_clahe_resize_lr5e-5_wd0.01_dropout0.3"
-SPLIT_FRACTIONS = (0.70, 0.15, 0.15)
 EVALUATION_THRESHOLD = 0.5
 
 # (First epoch, first trainable index in torchvision ConvNeXt.features).
@@ -548,7 +547,6 @@ def save_experiment_config(
             "labels_csv": str(LABELS_CSV),
             "images_dir": str(IMAGES_DIR),
             "split_manifest": "split.csv",
-            "split_fractions": dict(zip(("train", "val", "test"), SPLIT_FRACTIONS)),
             "augmentation_splits": ["train"],
         },
         "evaluation": {
@@ -633,14 +631,7 @@ def run_training(
     print("TensorBoard:")
     print("  tensorboard --logdir results/transfer_learning")
 
-    train_size, val_size, test_size = SPLIT_FRACTIONS
-    labels_df = create_patient_level_split(
-        pd.read_csv(LABELS_CSV),
-        train_size=train_size,
-        val_size=val_size,
-        test_size=test_size,
-        random_seed=config.random_seed,
-    )
+    labels_df = load_prepared_labels(LABELS_CSV)
     if experiment is not None:
         save_experiment_config(output_dir, experiment, config, device, early_stopping_start_epoch)
         labels_df[["image", "patient_id", "level", "binary_label", "split"]].to_csv(
