@@ -34,12 +34,21 @@ from src.dinov3_linear_probe_model import (
     print_parameter_summary,
 )
 from src.preprocessing import preprocess_crop_clahe_resize
-from src.splits import load_prepared_labels
+from src.splits import load_training_labels
 
 
-DATASET_ROOT = PROJECT_ROOT / "dataset" / "clean_768"
-LABELS_CSV = DATASET_ROOT / "labels.csv"
-IMAGES_DIR = DATASET_ROOT / "images"
+DATASET_PATHS = {
+    "original": (
+        PROJECT_ROOT / "dataset" / "original" / "trainLabels.csv",
+        PROJECT_ROOT / "dataset" / "original" / "train",
+    ),
+    "cleaned": (
+        PROJECT_ROOT / "dataset" / "clean_768" / "labels.csv",
+        PROJECT_ROOT / "dataset" / "clean_768" / "images",
+    ),
+}
+DATASET_NAME = "original"
+LABELS_CSV, IMAGES_DIR = DATASET_PATHS[DATASET_NAME]
 
 PREPROCESSING = "crop_clahe_resize"
 IMAGE_SIZE = 512
@@ -54,12 +63,13 @@ RANDOM_SEED = 42
 NUM_WORKERS = 2
 PIN_MEMORY = True
 
-OUTPUT_DIR = (
+OUTPUT_ROOT = (
     PROJECT_ROOT
     / "results"
     / "dinov3_linear_probe"
     / "vits16_crop_clahe_resize"
 )
+OUTPUT_DIR = OUTPUT_ROOT / DATASET_NAME
 EMBEDDINGS_DIR = OUTPUT_DIR / "embeddings"
 
 
@@ -124,7 +134,11 @@ def create_processor() -> AutoImageProcessor:
 
 
 def create_split_dataframes() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    labels_df = load_prepared_labels(LABELS_CSV)
+    labels_df = load_training_labels(
+        LABELS_CSV,
+        use_prepared_splits=DATASET_NAME == "cleaned",
+        random_seed=RANDOM_SEED,
+    )
 
     train_df = labels_df[labels_df["split"] == "train"].copy()
     val_df = labels_df[labels_df["split"] == "val"].copy()
@@ -555,6 +569,12 @@ def parse_args() -> argparse.Namespace:
         help="Recompute train, validation, and test embedding cache.",
     )
     parser.add_argument(
+        "--dataset",
+        choices=tuple(DATASET_PATHS),
+        default="original",
+        help="Dataset source for training (default: original).",
+    )
+    parser.add_argument(
         "--smoke-test-only",
         action="store_true",
         help="Run input, embedding, logits, and frozen-backbone checks only.",
@@ -563,7 +583,12 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    global DATASET_NAME, LABELS_CSV, IMAGES_DIR, OUTPUT_DIR, EMBEDDINGS_DIR
     args = parse_args()
+    DATASET_NAME = args.dataset
+    LABELS_CSV, IMAGES_DIR = DATASET_PATHS[DATASET_NAME]
+    OUTPUT_DIR = OUTPUT_ROOT / DATASET_NAME
+    EMBEDDINGS_DIR = OUTPUT_DIR / "embeddings"
     set_seed(RANDOM_SEED)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -571,6 +596,7 @@ def main() -> None:
 
     print("Device:", device)
     print("Model:", MODEL_NAME)
+    print("Dataset:", DATASET_NAME)
     print("Preprocessing:", PREPROCESSING)
     print("Image size:", IMAGE_SIZE)
     print("Output directory:", OUTPUT_DIR)

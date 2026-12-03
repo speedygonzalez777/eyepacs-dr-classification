@@ -25,7 +25,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.dataset import EyePACSDataset
 from src.numerical_checks import BatchChecks
-from src.splits import load_prepared_labels
+from src.splits import load_training_labels
 from src.transfer_learning_model import (
     configure_convnext_classifier_dropout,
     configure_convnext_partial_finetuning,
@@ -49,9 +49,17 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 
-DATASET_ROOT = PROJECT_ROOT / "dataset" / "clean_768"
-LABELS_CSV = DATASET_ROOT / "labels.csv"
-IMAGES_DIR = DATASET_ROOT / "images"
+DATASET_PATHS = {
+    "original": (
+        PROJECT_ROOT / "dataset" / "original" / "trainLabels.csv",
+        PROJECT_ROOT / "dataset" / "original" / "train",
+    ),
+    "cleaned": (
+        PROJECT_ROOT / "dataset" / "clean_768" / "labels.csv",
+        PROJECT_ROOT / "dataset" / "clean_768" / "images",
+    ),
+}
+LABELS_CSV, IMAGES_DIR = DATASET_PATHS["original"]
 
 RESULTS_DIR = PROJECT_ROOT / "results" / "transfer_learning"
 RUN_NAME = "convnext_large_crop_clahe_resize_lr5e-5_wd0.01_dropout0.3"
@@ -502,6 +510,9 @@ def save_experiment_config(
     config: TrainingConfig,
     device: torch.device,
     early_stopping_start_epoch: int,
+    dataset: str,
+    labels_csv: Path,
+    images_dir: Path,
 ) -> None:
     try:
         commit = subprocess.check_output(
@@ -544,8 +555,9 @@ def save_experiment_config(
         ] if config.training_mode == "gradual_unfreeze" else None,
         "early_stopping_start_epoch": early_stopping_start_epoch,
         "data": {
-            "labels_csv": str(LABELS_CSV),
-            "images_dir": str(IMAGES_DIR),
+            "dataset": dataset,
+            "labels_csv": str(labels_csv),
+            "images_dir": str(images_dir),
             "split_manifest": "split.csv",
             "augmentation_splits": ["train"],
         },
@@ -599,7 +611,9 @@ def run_training(
     config: TrainingConfig,
     output_dir: Path,
     experiment: str | None = None,
+    dataset: str = "original",
 ) -> None:
+    labels_csv, images_dir = DATASET_PATHS[dataset]
     set_seed(config.random_seed)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -631,22 +645,39 @@ def run_training(
     print("TensorBoard:")
     print("  tensorboard --logdir results/transfer_learning")
 
-    labels_df = load_prepared_labels(LABELS_CSV)
+    labels_df = load_training_labels(
+        labels_csv,
+        use_prepared_splits=dataset == "cleaned",
+        random_seed=config.random_seed,
+    )
     if experiment is not None:
-        save_experiment_config(output_dir, experiment, config, device, early_stopping_start_epoch)
+        save_experiment_config(
+            output_dir,
+            experiment,
+            config,
+            device,
+            early_stopping_start_epoch,
+            dataset,
+            labels_csv,
+            images_dir,
+        )
         labels_df[["image", "patient_id", "level", "binary_label", "split"]].to_csv(
             output_dir / "split.csv", index=False
         )
 
     full_b3 = config.model_name == "efficientnet_b3" and config.training_mode == "full_finetune"
     diagnostic_log = output_dir / "numerics.jsonl" if full_b3 else None
-    train_loader = create_dataloader(labels_df, "train", config, include_names=full_b3)
-    val_loader = create_dataloader(labels_df, "val", config, include_names=full_b3)
+    train_loader = create_dataloader(
+        labels_df, "train", config, images_dir=images_dir, include_names=full_b3
+    )
+    val_loader = create_dataloader(
+        labels_df, "val", config, images_dir=images_dir, include_names=full_b3
+    )
     train_eval_loader = None
     if tiny:
         sample = train_eval_sample(labels_df, config.random_seed)
         sample[["image", "patient_id", "level", "binary_label"]].to_csv(output_dir / "train_eval.csv", index=False)
-        train_eval_loader = create_dataloader(sample, "train_eval", config)
+        train_eval_loader = create_dataloader(sample, "train_eval", config, images_dir=images_dir)
 
     model = create_model(config.model_name, pretrained=True)
     model = configure_training_mode(model, config)
@@ -884,6 +915,12 @@ def evaluate_checkpoint(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train EyePACS transfer-learning models.")
+    parser.add_argument(
+        "--dataset",
+        choices=tuple(DATASET_PATHS),
+        default="original",
+        help="Dataset source for training runs (default: original).",
+    )
     mode = parser.add_mutually_exclusive_group()
     experiments = (*BASE_EXPERIMENTS, *NAMED_CONFIGS)
     mode.add_argument("--experiment", choices=(*experiments, *FIVE_CLASS_CONFIGS), help="Train a named experiment.")
@@ -910,15 +947,28 @@ def main() -> None:
         if args.experiment in FIVE_CLASS_CONFIGS:
             from scripts.train_convnext_tiny_5class import run_five_class
 
-            run_five_class(RESULTS_DIR / args.experiment / run_id, args.experiment)
+            run_five_class(
+                RESULTS_DIR / args.experiment / run_id,
+                args.experiment,
+                dataset=args.dataset,
+            )
             return
         config = (
             NAMED_CONFIGS[args.experiment] if args.experiment in NAMED_CONFIGS
             else replace(BASE_CONFIG, **BASE_EXPERIMENTS[args.experiment])
         )
-        run_training(config, RESULTS_DIR / args.experiment / run_id, args.experiment)
+        run_training(
+            config,
+            RESULTS_DIR / args.experiment / run_id,
+            args.experiment,
+            dataset=args.dataset,
+        )
     else:
-        run_training(DEFAULT_CONFIG, RESULTS_DIR / RUN_NAME)
+        run_training(
+            DEFAULT_CONFIG,
+            RESULTS_DIR / RUN_NAME,
+            dataset=args.dataset,
+        )
 
 
 if __name__ == "__main__":

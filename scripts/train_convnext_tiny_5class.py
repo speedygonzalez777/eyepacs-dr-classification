@@ -19,10 +19,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.train_transfer_learning import (
+    DATASET_PATHS,
     EVALUATION_THRESHOLD,
     FIVE_CLASS_CONFIGS,
-    IMAGES_DIR,
-    LABELS_CSV,
     MIN_DELTA_VAL_LOSS,
     TINY_CONFIG,
     calculate_binary_metrics,
@@ -31,7 +30,7 @@ from scripts.train_transfer_learning import (
     set_seed,
     train_one_epoch,
 )
-from src.splits import load_prepared_labels
+from src.splits import load_training_labels
 
 GRADES = (0, 1, 2, 3, 4)
 
@@ -94,8 +93,13 @@ def print_epoch_scores(scores: dict[str, float]) -> None:
     ).format_map(scores), flush=True)
 
 
-def run_five_class(output_dir: Path, experiment: str = "convnext_tiny_5class") -> None:
+def run_five_class(
+    output_dir: Path,
+    experiment: str = "convnext_tiny_5class",
+    dataset: str = "original",
+) -> None:
     config = FIVE_CLASS_CONFIGS[experiment]
+    labels_csv, images_dir = DATASET_PATHS[dataset]
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported(including_emulation=False):
         raise RuntimeError(f"{experiment} requires CUDA with native BF16 support.")
     device = torch.device("cuda")
@@ -103,14 +107,18 @@ def run_five_class(output_dir: Path, experiment: str = "convnext_tiny_5class") -
     set_seed(config.random_seed)
     output_dir.mkdir(parents=True, exist_ok=False)
     manifest = output_dir / "split.csv"
-    rows = load_prepared_labels(LABELS_CSV)
+    rows = load_training_labels(
+        labels_csv,
+        use_prepared_splits=dataset == "cleaned",
+        random_seed=config.random_seed,
+    )
     if not rows["level"].isin(GRADES).all():
-        raise ValueError(f"{LABELS_CSV} contains an invalid EyePACS grade.")
+        raise ValueError(f"{labels_csv} contains an invalid EyePACS grade.")
     rows[["image", "patient_id", "level", "binary_label", "split"]].to_csv(
         manifest, index=False, lineterminator="\n"
     )
-    train = create_dataloader(rows, "train", config, use_grade_labels=True)
-    val = create_dataloader(rows, "val", config, use_grade_labels=True)
+    train = create_dataloader(rows, "train", config, images_dir=images_dir, use_grade_labels=True)
+    val = create_dataloader(rows, "val", config, images_dir=images_dir, use_grade_labels=True)
 
     training = asdict(config)
     del training["min_delta_roc_auc"]
@@ -123,9 +131,14 @@ def run_five_class(output_dir: Path, experiment: str = "convnext_tiny_5class") -
         "amp_dtype": "bfloat16", "cudnn_benchmark": True,
         "checkpoint_monitor": "val_binary_bce", "early_stopping_monitor": "val_binary_bce",
         "min_delta_binary_bce": MIN_DELTA_VAL_LOSS, "binary_threshold": EVALUATION_THRESHOLD,
-        "data": {"images_dir": str(IMAGES_DIR), "split_manifest": manifest.name,
-                 "source_split": str(LABELS_CSV), "split_sha256": sha256(manifest.read_bytes()).hexdigest(),
-                 "augmentation_splits": ["train"]},
+        "data": {
+            "dataset": dataset,
+            "images_dir": str(images_dir),
+            "split_manifest": manifest.name,
+            "source_split": str(labels_csv),
+            "split_sha256": sha256(manifest.read_bytes()).hexdigest(),
+            "augmentation_splits": ["train"],
+        },
     }
     (output_dir / "config.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     model = create_grade_model().to(device)

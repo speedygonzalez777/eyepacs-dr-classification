@@ -84,7 +84,7 @@ Kaggle authentication and acceptance of the dataset's terms may be required.
 the originals without preparing a cleaned copy. If the dataset is already
 complete, it is not downloaded again.
 
-To use a dataset stored elsewhere, update `DATASET_ROOT` in `scripts/train_transfer_learning.py`. Image files are expected to match the EyePACS naming from `trainLabels.csv`, with `.jpeg` appended by the dataset loader.
+To use a dataset stored elsewhere, update the paths in `DATASET_PATHS` in the training scripts. Image files are expected to match the EyePACS naming from `trainLabels.csv`, with `.jpeg` appended by the dataset loader.
 
 ## Transfer-Learning Models
 
@@ -112,9 +112,14 @@ Build (or incrementally update) the cleaned dataset from the Kaggle images:
 python scripts/prepare_dataset.py
 ```
 
-It writes `dataset/clean_768/images/` (cropped, 768x768) and `dataset/clean_768/labels.csv`, and never modifies the originals. Which images are kept is defined by `metadata/manifest.csv`: 30,484 of 35,126 images remain after removing those with poor quality (EyeQ labels, a quality model and manual review). Training scripts use the `split` column in this labels file directly, so all experiments share the same patient-level train/validation/test assignment.
+It writes `dataset/clean_768/images/` (cropped, 768x768) and `dataset/clean_768/labels.csv`, and never modifies the originals. Which images are kept is defined by `metadata/manifest.csv`: 30,484 of 35,126 images remain after removing those with poor quality (EyeQ labels, a quality model and manual review).
 
-For training, use `dataset/clean_768/images` and `dataset/clean_768/labels.csv`, and take the train/val/test split from the `split` column instead of splitting again.
+Training scripts use the original dataset by default and create a deterministic, patient-level 70/15/15 split. To opt into the cleaned dataset and its predefined split, pass `--dataset cleaned`, for example:
+
+```powershell
+python scripts/train_transfer_learning.py --dataset cleaned --experiment base_baseline
+python scripts/train_dinov3_linear_probe.py --dataset cleaned
+```
 
 ## Preprocessing Variants
 

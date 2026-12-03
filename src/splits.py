@@ -111,3 +111,17 @@ def create_patient_level_split(
     ] = 'test'
 
     return labels_df
+
+
+def load_training_labels(
+    labels_path: Path,
+    *,
+    use_prepared_splits: bool = False,
+    random_seed: int = 42,
+) -> pd.DataFrame:
+    if use_prepared_splits:
+        return load_prepared_labels(labels_path)
+    return create_patient_level_split(
+        pd.read_csv(labels_path),
+        random_seed=random_seed,
+    )
