@@ -15,7 +15,8 @@ from torch.utils.tensorboard import SummaryWriter
 from torchvision.models import ConvNeXt_Tiny_Weights, convnext_tiny
 
 from scripts.train_transfer_learning import (
-    EVALUATION_THRESHOLD, FIVE_CLASS_CONFIGS, IMAGES_DIR, MIN_DELTA_VAL_LOSS, RESULTS_DIR, TINY_CONFIG,
+    CLEANED_EXPERIMENT, FULL_CLEANED_EXPERIMENT, EVALUATION_THRESHOLD, FIVE_CLASS_CONFIGS, IMAGES_DIR,
+    MIN_DELTA_VAL_LOSS, PROJECT_ROOT, RESULTS_DIR, TINY_CONFIG,
     calculate_binary_metrics, create_dataloader, create_optimizer, set_seed, train_one_epoch,
 )
 
@@ -89,9 +90,11 @@ def run_five_class(output_dir: Path, experiment: str = "convnext_tiny_5class") -
     device = torch.device("cuda")
     torch.backends.cudnn.benchmark = True
     set_seed(config.random_seed)
+    source_split = (PROJECT_ROOT / "manifests" / experiment / "split.csv"
+                    if experiment in (CLEANED_EXPERIMENT, FULL_CLEANED_EXPERIMENT) else REFERENCE_SPLIT)
     output_dir.mkdir(parents=True, exist_ok=False)
     manifest = output_dir / "split.csv"
-    copyfile(REFERENCE_SPLIT, manifest)
+    copyfile(source_split, manifest)
     rows = pd.read_csv(manifest, dtype={"patient_id": str})
     if not rows["level"].isin(GRADES).all():
         raise ValueError("The saved split contains an invalid EyePACS grade.")
@@ -110,7 +113,7 @@ def run_five_class(output_dir: Path, experiment: str = "convnext_tiny_5class") -
         "checkpoint_monitor": "val_binary_bce", "early_stopping_monitor": "val_binary_bce",
         "min_delta_binary_bce": MIN_DELTA_VAL_LOSS, "binary_threshold": EVALUATION_THRESHOLD,
         "data": {"images_dir": str(IMAGES_DIR), "split_manifest": manifest.name,
-                 "source_split": str(REFERENCE_SPLIT), "split_sha256": sha256(manifest.read_bytes()).hexdigest(),
+                 "source_split": str(source_split), "split_sha256": sha256(manifest.read_bytes()).hexdigest(),
                  "augmentation_splits": ["train"]},
     }
     (output_dir / "config.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")

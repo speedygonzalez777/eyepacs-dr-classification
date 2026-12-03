@@ -142,9 +142,14 @@ EFFICIENTNET_EXPERIMENTS = {
 }
 TINY_CONFIG = replace(BASE_CONFIG, model_name="convnext_tiny", weight_decay=0.01,
                       classifier_dropout=0.3)
+NO_CLAHE_CONFIG = replace(TINY_CONFIG, preprocessing="crop_resize")
+CLEANED_EXPERIMENT = "convnext_tiny_5class_no_clahe_cleaned"
+FULL_CLEANED_EXPERIMENT = "convnext_tiny_5class_no_clahe_cleaned_full"
 FIVE_CLASS_CONFIGS = {
     "convnext_tiny_5class": TINY_CONFIG,
-    "convnext_tiny_5class_no_clahe": replace(TINY_CONFIG, preprocessing="crop_resize"),
+    "convnext_tiny_5class_no_clahe": NO_CLAHE_CONFIG,
+    CLEANED_EXPERIMENT: NO_CLAHE_CONFIG,
+    FULL_CLEANED_EXPERIMENT: NO_CLAHE_CONFIG,
 }
 NAMED_CONFIGS = {
     **EFFICIENTNET_EXPERIMENTS,

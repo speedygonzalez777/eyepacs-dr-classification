@@ -1,0 +1,34 @@
+{
+  "repository": "https://github.com/rmaphoh/AutoMorph",
+  "commit": "9a953e5edfa419b454e9fb7b06235eb413828d05",
+  "checkpoint_directory": "M1_Retinal_Image_quality_EyePACS/Retinal_quality/EyePACS_quality/efficientnet",
+  "mirror": "https://github.com/kikatuso/EyeQ",
+  "mirror_commit": "0334ee6b35b9fb9123630854489954a8162f177b",
+  "architecture": "EfficientNet-B4",
+  "efficientnet_pytorch": "0.7.1",
+  "class_order": [
+    "Good",
+    "Usable",
+    "Reject"
+  ],
+  "aggregation": "arithmetic mean of eight softmax vectors, argmax",
+  "preprocessing": "AutoMorph M0 process_without_gb followed by BasicDataset_OUT.preprocess at 512x512, per-image nonzero pixels, population standard deviation",
+  "m0_empty_boundary_fallback": "kikatuso/EyeQ RGB PIL bilinear resize to 520x520, ToTensor, singleton normalization over positive values with sample standard deviation; identified by quality_preprocessing=EyeQ_wrapper_520",
+  "sha256": {
+    "0_seed_42": "a9e2a9f530e0ddd0ad2b442e4eeb5d4d28bc8afd309971c7625274ae0fef0063",
+    "1_seed_40": "51c337cae6393eaef9fb8a80ff8fbc02013ac10de62f9777aa5a338c8b3ccbc6",
+    "2_seed_38": "12b730d353f41bbb8bb08126280dbb663bc07c007b1b2d76001fff266edaef4a",
+    "3_seed_36": "3b775a78481b69004b56164f23e3122046846d368b07bfaf7707c041aedd531f",
+    "4_seed_34": "9fcfd919558a6230d4190d400971958c4491f939435e9d3903af945b6a9b46ce",
+    "5_seed_32": "d8f2c23c23a5651d8ce1574e86a440082becf6b330d03c8af880ee68b71abff3",
+    "6_seed_30": "dc8cf19c7807666251d461ee3ab93fd26dc3c357f4dcb1819de5d5f603562f24",
+    "7_seed_28": "f17683b20bc6ce4f1945cf86826ae8567bbbeae25dbd728b923162533209a6c8"
+  },
+  "precision": "FP32 on CUDA, TF32 disabled for convolutions and matrix products",
+  "reference_validation": {
+    "file": "M1_Retinal_Image_quality_EyePACS/test_outside/results_ensemble.csv",
+    "images": 3,
+    "classes_matched": 3,
+    "max_absolute_probability_difference": 2.1e-07
+  }
+}
