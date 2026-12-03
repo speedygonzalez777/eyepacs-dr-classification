@@ -1,0 +1,46 @@
+{
+  "baseline_manifest": "manifests/eyepacs_patient_split.csv",
+  "baseline_sha256": "886b344c0ac6bb1a72eb00fb0b95eec64fa8b2c4a137587da0d9b96908088371",
+  "quality_labels": "qualityLabels.csv",
+  "quality_labels_sha256": "9d71671c464b144b1a611209a1d29dae44e5d5663eaefa572b234b8b5d531669",
+  "train_labels_sha256": "1dd6600d01dd0ff1e42ce840ffa501ae32b346745ff4c4f9296e62a2e9632f88",
+  "cleaned_sha256": "405f78b1613a8a347894834ce97b8731f7293464e5edb1bb087cab77a3b084fa",
+  "quality_model": "configs/automorph_quality.json",
+  "quality_model_sha256": "1dfd49329158c00866f3695c654a0cab8d5ebeaa30a1f7319d33bb7d2da07763",
+  "fully_verified_images": 35126,
+  "counts_by_source": {
+    "AutoMorph": {
+      "Good": 10374,
+      "Usable": 9155,
+      "Reject": 3054
+    },
+    "EyeQ": {
+      "Good": 8347,
+      "Usable": 1876,
+      "Reject": 2320
+    }
+  },
+  "automorph_preprocessing_counts": {
+    "AutoMorph_M0_M1_512": 22582,
+    "EyeQ_wrapper_520": 1
+  },
+  "m0_empty_boundary_images": [
+    "17139_left"
+  ],
+  "train_before": 24588,
+  "train_removed": 3827,
+  "train_after": 20761,
+  "train_removed_pct": 15.5645,
+  "holdouts": {
+    "val": {
+      "rows": 5268,
+      "identical_in_order": true,
+      "sha256_with_header": "ee417497ce2c92e2288a4977b6072252f3ab1484d5e281975f3fabdf38b5e1f4"
+    },
+    "test": {
+      "rows": 5270,
+      "identical_in_order": true,
+      "sha256_with_header": "c8bf76ece85e706b6e1a78e4d14ce51965bf843fc987c41c78bd33f6c72b0169"
+    }
+  }
+}

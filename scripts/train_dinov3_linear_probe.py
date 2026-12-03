@@ -33,12 +33,13 @@ from src.dinov3_linear_probe_model import (
     MODEL_NAME,
     print_parameter_summary,
 )
+from src.eyepacs_paths import DATASET_ROOT
 from src.preprocessing import preprocess_crop_clahe_resize
 from src.splits import create_patient_level_split
 
 
-LABELS_CSV = Path("F:/ZPB/dataset/original/trainLabels.csv")
-IMAGES_DIR = Path("F:/ZPB/dataset/original/train")
+LABELS_CSV = DATASET_ROOT / "trainLabels.csv"
+IMAGES_DIR = DATASET_ROOT / "train"
 
 PREPROCESSING = "crop_clahe_resize"
 IMAGE_SIZE = 512

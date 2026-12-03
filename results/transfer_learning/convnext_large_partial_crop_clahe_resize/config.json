@@ -1,0 +1,36 @@
+{
+  "training": {
+    "model_name": "convnext_large",
+    "training_mode": "convnext_partial_finetune",
+    "preprocessing": "crop_clahe_resize",
+    "image_size": 512,
+    "batch_size": 8,
+    "learning_rate": 0.0001,
+    "classifier_learning_rate": 0.0001,
+    "backbone_last_stage_learning_rate": 1e-05,
+    "weight_decay": 0.0001,
+    "min_delta_roc_auc": 0.001
+  },
+  "loss": "BCEWithLogitsLoss",
+  "evaluation": {
+    "checkpoint_monitor": "val_roc_auc",
+    "threshold": 0.5
+  },
+  "data": {
+    "split_manifest": "split.csv",
+    "split_sha256": "886b344c0ac6bb1a72eb00fb0b95eec64fa8b2c4a137587da0d9b96908088371",
+    "labels_sha256": "1dd6600d01dd0ff1e42ce840ffa501ae32b346745ff4c4f9296e62a2e9632f88"
+  },
+  "recovery": {
+    "config_fields": "Saved checkpoint; partial head dropout is defined by configure_convnext_partial_finetuning.",
+    "split_evidence": "Recomputed create_patient_level_split defaults from the original trainLabels.csv; exact row equality with the versioned patient split. Historical validation replay required before test.",
+    "historical_epoch_limit_and_patience": "Unavailable.",
+    "validation_replay": {
+      "checkpoint_epoch": 17,
+      "recorded_roc_auc": 0.8293869448114787,
+      "observed_roc_auc_rounded": 0.829385,
+      "device": "CUDA",
+      "samples": 5268
+    }
+  }
+}

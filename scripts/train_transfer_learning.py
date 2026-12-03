@@ -24,6 +24,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.dataset import EyePACSDataset
+from src.evaluation import TEST_SIZE, sha256_file, verify_checkpoint, verify_split
+from src.eyepacs_paths import DATASET_ROOT, REFERENCE_SPLIT, REFERENCE_SPLIT_SHA256
 from src.numerical_checks import BatchChecks
 from src.splits import create_patient_level_split
 from src.transfer_learning_model import (
@@ -49,7 +51,6 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 
-DATASET_ROOT = PROJECT_ROOT / "dataset" / "original"
 LABELS_CSV = DATASET_ROOT / "trainLabels.csv"
 IMAGES_DIR = DATASET_ROOT / "train"
 
@@ -142,9 +143,14 @@ EFFICIENTNET_EXPERIMENTS = {
 }
 TINY_CONFIG = replace(BASE_CONFIG, model_name="convnext_tiny", weight_decay=0.01,
                       classifier_dropout=0.3)
+NO_CLAHE_CONFIG = replace(TINY_CONFIG, preprocessing="crop_resize")
+CLEANED_EXPERIMENT = "convnext_tiny_5class_no_clahe_cleaned"
+FULL_CLEANED_EXPERIMENT = "convnext_tiny_5class_no_clahe_cleaned_full"
 FIVE_CLASS_CONFIGS = {
     "convnext_tiny_5class": TINY_CONFIG,
-    "convnext_tiny_5class_no_clahe": replace(TINY_CONFIG, preprocessing="crop_resize"),
+    "convnext_tiny_5class_no_clahe": NO_CLAHE_CONFIG,
+    CLEANED_EXPERIMENT: NO_CLAHE_CONFIG,
+    FULL_CLEANED_EXPERIMENT: NO_CLAHE_CONFIG,
 }
 NAMED_CONFIGS = {
     **EFFICIENTNET_EXPERIMENTS,
@@ -503,6 +509,7 @@ def save_experiment_config(
     config: TrainingConfig,
     device: torch.device,
     early_stopping_start_epoch: int,
+    split_hash: str,
 ) -> None:
     try:
         commit = subprocess.check_output(
@@ -548,6 +555,7 @@ def save_experiment_config(
             "labels_csv": str(LABELS_CSV),
             "images_dir": str(IMAGES_DIR),
             "split_manifest": "split.csv",
+            "split_sha256": split_hash,
             "split_fractions": dict(zip(("train", "val", "test"), SPLIT_FRACTIONS)),
             "augmentation_splits": ["train"],
         },
@@ -642,10 +650,12 @@ def run_training(
         random_seed=config.random_seed,
     )
     if experiment is not None:
-        save_experiment_config(output_dir, experiment, config, device, early_stopping_start_epoch)
+        manifest = output_dir / "split.csv"
         labels_df[["image", "patient_id", "level", "binary_label", "split"]].to_csv(
-            output_dir / "split.csv", index=False
+            manifest, index=False, lineterminator="\r\n"
         )
+        split_hash = sha256_file(manifest)
+        save_experiment_config(output_dir, experiment, config, device, early_stopping_start_epoch, split_hash)
 
     full_b3 = config.model_name == "efficientnet_b3" and config.training_mode == "full_finetune"
     diagnostic_log = output_dir / "numerics.jsonl" if full_b3 else None
@@ -816,6 +826,7 @@ def run_training(
                     experiment=experiment,
                     run_id=output_dir.name,
                     scaler_state_dict=scaler.state_dict(),
+                    split_sha256=split_hash,
                 )
                 if not efficientnet_partial:
                     checkpoint["first_trainable_feature"] = first_trainable_feature
@@ -862,9 +873,13 @@ def evaluate_checkpoint(
     device: torch.device,
     output_dir: Path,
     run_id: str | None = None,
+    *,
+    checkpoint: dict | None = None,
+    result_info: dict | None = None,
 ) -> None:
     print("\nLoading best model for final test evaluation...")
-    checkpoint = torch.load(output_dir / "best_model.pt", map_location="cpu", weights_only=True)
+    if checkpoint is None:
+        checkpoint = torch.load(output_dir / "best_model.pt", map_location="cpu", weights_only=True)
     if run_id is not None and checkpoint.get("run_id") != run_id:
         raise ValueError("The checkpoint's run ID does not match the configuration.")
     model.load_state_dict(checkpoint["model_state_dict"])
@@ -876,6 +891,8 @@ def evaluate_checkpoint(
         model, test_loader, nn.BCEWithLogitsLoss(), device, use_amp=not full_b3,
         amp_dtype=torch.bfloat16 if checkpoint.get("model_name") == "convnext_tiny" else None,
     )
+    if not all(np.isfinite(value) for value in (test_loss, *test_metrics.values())):
+        raise FloatingPointError("Non-finite binary test metrics.")
 
     print_metrics("Test", test_loss, test_metrics)
 
@@ -885,10 +902,132 @@ def evaluate_checkpoint(
     }
     if run_id is not None:
         test_results.update(run_id=run_id, checkpoint_epoch=checkpoint["epoch"])
+    if result_info is not None:
+        test_results.update(result_info)
 
     pd.DataFrame([test_results]).to_csv(
         output_dir / "test_results.csv", index=False, mode="x"
     )
+
+
+def evaluate_saved_run(output_dir: Path, images_dir: Path = IMAGES_DIR) -> None:
+    if (output_dir / "test_results.csv").exists():
+        raise FileExistsError(f"Test results already exist in {output_dir}.")
+    metadata = json.loads((output_dir / "config.json").read_text(encoding="utf-8"))
+    experiment = metadata.get("experiment")
+    five_class = experiment in FIVE_CLASS_CONFIGS
+    recovered = metadata.get("recovery")
+    if experiment not in (*BASE_EXPERIMENTS, *NAMED_CONFIGS, *FIVE_CLASS_CONFIGS) and not recovered:
+        raise ValueError("This run has no supported experiment configuration or recovery record.")
+
+    training = dict(metadata["training"])
+    if five_class:
+        from scripts.train_convnext_tiny_5class import GRADES, create_grade_model, evaluate_grades
+
+        preset = FIVE_CLASS_CONFIGS[experiment]
+        if (
+            tuple(metadata["classes"]) != GRADES
+            or metadata["target"] != "level"
+            or metadata["loss"] != "CrossEntropyLoss"
+            or metadata["amp_dtype"] != "bfloat16"
+            or metadata["binary_threshold"] != EVALUATION_THRESHOLD
+            or any(training[key] != getattr(preset, key) for key in
+                   ("model_name", "training_mode", "preprocessing", "image_size"))
+        ):
+            raise ValueError("Five-class architecture, loss or preprocessing does not match the run variant.")
+        training["backbone_last_stage_learning_rate"] = training.pop("backbone_learning_rate")
+    elif (
+        metadata["loss"] != "BCEWithLogitsLoss"
+        or metadata["evaluation"]["threshold"] != EVALUATION_THRESHOLD
+        or (metadata["training"]["model_name"] == "efficientnet_b3"
+            and metadata["training"]["training_mode"] == "full_finetune"
+            and metadata["evaluation"].get("forward_dtype") != "float32")
+    ):
+        raise ValueError("Unexpected binary loss, threshold or evaluation precision.")
+    config = TrainingConfig(**training)
+    manifest = metadata["data"]["split_manifest"]
+    if not isinstance(manifest, str) or Path(manifest).name != manifest:
+        raise ValueError("The split manifest must be a file in the run directory.")
+    expected_hash = metadata["data"].get("split_sha256")
+    if five_class and expected_hash is None:
+        raise ValueError("The five-class run must record its split checksum.")
+    if expected_hash is None:
+        # Older binary metadata did not record a hash and used the full original split.
+        expected_hash = REFERENCE_SPLIT_SHA256
+    manifest_path = output_dir / manifest
+    versioned_split = (
+        PROJECT_ROOT / "manifests" / experiment / "split.csv"
+        if experiment in (CLEANED_EXPERIMENT, FULL_CLEANED_EXPERIMENT) else REFERENCE_SPLIT
+    )
+    if not manifest_path.exists():
+        manifest_path = versioned_split
+    labels_df, split_hash = verify_split(manifest_path, expected_hash)
+    if five_class and split_hash != sha256_file(versioned_split):
+        raise ValueError("The run manifest does not match the recorded filtering variant.")
+    raw_labels_path = images_dir.parent / "trainLabels.csv"
+    if "labels_sha256" in metadata["data"] and sha256_file(raw_labels_path) != metadata["data"]["labels_sha256"]:
+        raise ValueError("Original EyePACS label file checksum mismatch.")
+    original_labels = pd.read_csv(raw_labels_path).set_index("image")["level"]
+    if not original_labels.index.is_unique or not labels_df["image"].map(original_labels).eq(labels_df["level"]).all():
+        raise ValueError("Dataset labels differ from the run manifest.")
+    available = {path.stem for path in images_dir.glob("*.jpeg")}
+    missing = set(labels_df.loc[labels_df["split"].eq("test"), "image"]) - available
+    if missing:
+        raise FileNotFoundError(f"{len(missing)} test images are missing from {images_dir}.")
+    checkpoint_path = output_dir / "best_model.pt"
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True, mmap=True)
+    history = pd.read_csv(output_dir / "history.csv")
+    verify_checkpoint(checkpoint, metadata, config, history, split_hash, five_class)
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if config.model_name == "convnext_tiny" and (
+        device.type != "cuda" or not torch.cuda.is_bf16_supported(including_emulation=False)
+    ):
+        raise RuntimeError("The saved Tiny experiment requires native CUDA BF16.")
+    torch.backends.cudnn.benchmark = device.type == "cuda"
+    if five_class:
+        model = create_grade_model(pretrained=False, dropout=config.classifier_dropout)
+    else:
+        model = configure_training_mode(create_model(config.model_name, pretrained=False), config)
+    if five_class or recovered:
+        # Strict loading also checks the actual checkpoint head and tensor shapes.
+        model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+    model.to(device)
+    print(f"Evaluating {output_dir.name}, epoch {checkpoint['epoch']} on {device}", flush=True)
+    if recovered:
+        val_loader = create_dataloader(labels_df, "val", config, images_dir)
+        _, val = evaluate(model, val_loader, nn.BCEWithLogitsLoss(), device)
+        recorded = history.loc[history["epoch"].eq(checkpoint["epoch"])].iloc[0]
+        # Older CUDA runs computed sigmoid in FP16. Allow the resulting ranking ties.
+        if not np.isfinite(val["roc_auc"]) or abs(val["roc_auc"] - recorded["val_roc_auc"]) > 0.001:
+            raise ValueError("Validation replay did not corroborate the recovered run configuration.")
+        print(f"Recovered validation ROC-AUC: {val['roc_auc']:.6f}", flush=True)
+
+    loader = create_dataloader(labels_df, "test", config, images_dir, use_grade_labels=five_class)
+    info = {
+        "sample_count": TEST_SIZE,
+        "split_sha256": split_hash,
+        "checkpoint_sha256": sha256_file(checkpoint_path),
+        "parameters": count_parameters(model)[0],
+        "device": str(device),
+        "checkpoint_epoch": checkpoint["epoch"],
+        "run_id": metadata.get("run_id") or output_dir.name,
+    }
+    if five_class:
+        scores = evaluate_grades(model, loader, device, split="test")
+        if not all(np.isfinite(value) for value in scores.values()):
+            raise FloatingPointError("Non-finite five-class test metrics.")
+        print_metrics("Test binary", scores["test_binary_bce"], {
+            key.removeprefix("test_binary_"): value
+            for key, value in scores.items() if key.startswith("test_binary_")
+        })
+        print(f"Test five-class CE: {scores['test_5class_ce']:.4f} | "
+              f"accuracy: {scores['test_5class_accuracy']:.4f} | "
+              f"macro F1: {scores['test_5class_macro_f1']:.4f}", flush=True)
+        pd.DataFrame([{**info, **scores}]).to_csv(output_dir / "test_results.csv", index=False, mode="x")
+    else:
+        evaluate_checkpoint(model, loader, device, output_dir, metadata.get("run_id"),
+                            checkpoint=checkpoint, result_info=info)
 
 
 def main() -> None:
@@ -900,19 +1039,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.evaluate_test is not None:
-        output_dir = args.evaluate_test
-        if (output_dir / "test_results.csv").exists():
-            parser.error(f"Test results already exist in {output_dir}.")
-        metadata = json.loads((output_dir / "config.json").read_text(encoding="utf-8"))
-        if metadata["experiment"] not in experiments:
-            parser.error("--evaluate-test requires a named experiment directory.")
-        config = TrainingConfig(**metadata["training"])
-        labels_df = pd.read_csv(output_dir / metadata["data"]["split_manifest"])
-        test_loader = create_dataloader(labels_df, "test", config, Path(metadata["data"]["images_dir"]))
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        torch.backends.cudnn.benchmark = device.type == "cuda"
-        model = configure_training_mode(create_model(config.model_name, pretrained=False), config)
-        evaluate_checkpoint(model.to(device), test_loader, device, output_dir, metadata["run_id"])
+        evaluate_saved_run(args.evaluate_test)
     elif args.experiment is not None:
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         run_id = f"{timestamp}-{uuid4().hex[:8]}"

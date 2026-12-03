@@ -1,0 +1,6 @@
+# These files are signed or referenced by byte-level SHA-256 checks.
+manifests/**/split.csv -text whitespace=cr-at-eol
+manifests/eyepacs_patient_split.csv -text whitespace=cr-at-eol
+manifests/eyeq/*.csv -text
+results/**/split.csv text eol=crlf
+configs/automorph_quality.json text eol=lf
