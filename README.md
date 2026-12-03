@@ -254,6 +254,16 @@ The evaluator checks the saved configuration, manifest, selected history row and
 
 See the [classification experiment inventory](docs/classification_experiments.csv) for the status, selected checkpoint and available metrics of the historical runs.
 
+## Analyze errors by EyePACS grade
+
+After selecting a checkpoint, inspect its errors on the held-out test split:
+
+```powershell
+python scripts/analyze_class_errors.py results/transfer_learning/<experiment>/<run_id>
+```
+
+The script loads the run's `best_model.pt`, `config.json`, and saved `split.csv`, then writes its reports to `error_analysis_test/` inside the run directory. `binary_errors_by_grade.csv` shows binary false positives/false negatives and error rates for each original EyePACS grade (0 = no DR; 1 = mild; 2 = moderate; 3 = severe non-proliferative; 4 = proliferative DR). `misclassified_samples.csv` lists affected images and their predicted DR probabilities. Five-grade checkpoints also produce `grade_confusion_matrix.csv` and `grade_class_metrics.csv`, showing which grades are confused with one another. Use `--split val` for validation analysis; test is the default. If the image path stored in the run configuration is unavailable, supply `--images-dir PATH`.
+
 ## TensorBoard
 
 TensorBoard logs are written under each run output directory:
