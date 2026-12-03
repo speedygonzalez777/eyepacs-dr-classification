@@ -1,5 +1,5 @@
 {
-  "baseline_manifest": "results/transfer_learning/convnext_tiny_5class_no_clahe/20261124T162617Z-fa10ae41/split.csv",
+  "baseline_manifest": "manifests/eyepacs_patient_split.csv",
   "baseline_sha256": "886b344c0ac6bb1a72eb00fb0b95eec64fa8b2c4a137587da0d9b96908088371",
   "cleaned_sha256": "ad178e9f552946b4dcd4e8a47ef2f23e7da1d2d45393e228146026cdd3dfb7f3",
   "join_key": "Exact EyePACS image name including eye side, after removing EyeQ .jpeg suffix",

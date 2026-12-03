@@ -8,7 +8,8 @@ import io
 import json
 import os
 from pathlib import Path
-import shutil
+import subprocess
+import sys
 
 import cv2
 from efficientnet_pytorch import EfficientNet
@@ -19,19 +20,49 @@ import torch
 from torch import nn
 from torchvision.transforms import Compose, Resize, ToTensor
 
-from prepare_eyeq_cleaned import ROOT, EYEQ_SHA256, GRADES, digest, load_annotations, read_rows
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
+from scripts.prepare_eyeq_cleaned import BASE, GRADES, EYEQ_SHA256, digest, load_annotations, read_rows
+from src.eyepacs_paths import DATASET_ROOT
 
-DATA = ROOT.parent / "dataset" / "original"
+DATA = DATASET_ROOT
 CACHE = DATA.parent / "automorph"
 UPSTREAM = CACHE / "AutoMorph"
-SPEC = json.loads((ROOT / "configs" / "automorph_quality.json").read_text())
+SPEC_PATH = ROOT / "configs" / "automorph_quality.json"
+SPEC = json.loads(SPEC_PATH.read_text())
 CLASSES = SPEC["class_order"]
 PROBS = ["p_good", "p_usable", "p_reject"]
 FIELDS = ["image", "level", "quality", "source", *PROBS, "quality_preprocessing"]
 M0_M1 = "AutoMorph_M0_M1_512"
 WRAPPER = "EyeQ_wrapper_520"
 QUALITY_CSV = DATA / "qualityLabels.csv"
+PROVENANCE = DATA / "qualityLabels.provenance.json"
+LEGACY_AUDIT = ROOT / "manifests" / f"{BASE}_cleaned_full" / "verification.json"
+
+
+def cache_identity():
+    return {
+        "protocol": 1,
+        "model_spec_sha256": digest(SPEC_PATH),
+        "eyeq_sha256": EYEQ_SHA256,
+        "labels_sha256": digest(DATA / "trainLabels.csv"),
+    }
+
+
+def verify_quality_cache():
+    identity = cache_identity()
+    if PROVENANCE.exists():
+        if json.loads(PROVENANCE.read_text(encoding="utf-8")) != identity:
+            raise ValueError(f"AutoMorph cache inputs changed: {PROVENANCE}")
+    elif QUALITY_CSV.exists():
+        audit = json.loads(LEGACY_AUDIT.read_text(encoding="utf-8")) if LEGACY_AUDIT.exists() else {}
+        if (audit.get("quality_labels_sha256") != digest(QUALITY_CSV)
+                or audit.get("train_labels_sha256") != identity["labels_sha256"]
+                or audit.get("quality_model_sha256") != identity["model_spec_sha256"]):
+            raise ValueError("Unverified legacy qualityLabels.csv. Preserve it and generate a new cache.")
+    return identity
 
 
 def original_module(name, path):
@@ -87,21 +118,10 @@ def prepare_path(path, m0, m1):
 
 
 def source_rows():
-    directory = DATA / "eyeq"
-    directory.mkdir(exist_ok=True)
-    for name, checksum in EYEQ_SHA256.items():
-        target = directory / name
-        if not target.exists():
-            src = ROOT / "manifests" / "eyeq" / name
-            if digest(src) != checksum:
-                raise ValueError(f"Invalid source: {src}")
-            tmp = target.with_suffix(".tmp")
-            shutil.copyfile(src, tmp)
-            tmp.replace(target)
     labels = read_rows(DATA / "trainLabels.csv")
     if not labels["level"].isin(GRADES).all() or not labels["image"].str.fullmatch(r"[0-9]+_(?:left|right)").all():
         raise ValueError("Invalid EyePACS label or image name")
-    joined = labels.join(load_annotations(directory), on="image", validate="one_to_one")
+    joined = labels.join(load_annotations(), on="image", validate="one_to_one")
     matched = joined.loc[joined["quality"].notna()]
     if not matched["level"].eq(matched["DR_grade"]).all():
         raise ValueError("EyeQ DR grade mismatch")
@@ -166,6 +186,7 @@ def verify_reference(models, prepare, m1_dir):
 
 
 def run(batch_size, workers):
+    identity = verify_quality_cache()
     levels, manual = source_rows()
     saved = cached_rows(levels, manual)
     pending = [name for name in levels if name not in saved]
@@ -174,6 +195,9 @@ def run(batch_size, workers):
     writer = csv.writer(buffer)
     writer.writerow(FIELDS)
     writer.writerows(saved.values())
+    if not PROVENANCE.exists():
+        with PROVENANCE.open("x", encoding="utf-8") as file:
+            json.dump(identity, file, indent=2)
     if not pending and QUALITY_CSV.exists() and QUALITY_CSV.read_bytes() == buffer.getvalue().encode():
         return
     publish(buffer)
@@ -183,6 +207,11 @@ def run(batch_size, workers):
     torch.set_num_threads(1)
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cuda.matmul.allow_tf32 = False
+    revision = subprocess.check_output(
+        ["git", "-C", str(UPSTREAM), "rev-parse", "HEAD"], text=True,
+    ).strip()
+    if revision != SPEC["commit"]:
+        raise ValueError(f"AutoMorph checkout must be at {SPEC['commit']}.")
     models = load_ensemble()
     m0 = original_module("fundus_prep", UPSTREAM / "M0_Preprocess" / "fundus_prep.py")
     m1_dir = UPSTREAM / "M1_Retinal_Image_quality_EyePACS"

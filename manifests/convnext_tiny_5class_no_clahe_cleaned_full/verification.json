@@ -1,11 +1,12 @@
 {
-  "baseline_manifest": "results/transfer_learning/convnext_tiny_5class_no_clahe/20261124T162617Z-fa10ae41/split.csv",
+  "baseline_manifest": "manifests/eyepacs_patient_split.csv",
   "baseline_sha256": "886b344c0ac6bb1a72eb00fb0b95eec64fa8b2c4a137587da0d9b96908088371",
-  "quality_labels": "F:\\ZPB\\dataset\\original\\qualityLabels.csv",
+  "quality_labels": "qualityLabels.csv",
   "quality_labels_sha256": "9d71671c464b144b1a611209a1d29dae44e5d5663eaefa572b234b8b5d531669",
   "train_labels_sha256": "1dd6600d01dd0ff1e42ce840ffa501ae32b346745ff4c4f9296e62a2e9632f88",
   "cleaned_sha256": "405f78b1613a8a347894834ce97b8731f7293464e5edb1bb087cab77a3b084fa",
   "quality_model": "configs/automorph_quality.json",
+  "quality_model_sha256": "1dfd49329158c00866f3695c654a0cab8d5ebeaa30a1f7319d33bb7d2da07763",
   "fully_verified_images": 35126,
   "counts_by_source": {
     "AutoMorph": {

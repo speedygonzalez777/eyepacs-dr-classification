@@ -1,22 +1,32 @@
 """Verify the common quality table, summarize it, and publish the full-cleaning experiment."""
 from hashlib import sha256
 import json
+from pathlib import Path
+import sys
 
 import pandas as pd
 
-from grade_automorph import CLASSES, DATA, FIELDS, M0_M1, PROBS, QUALITY_CSV, WRAPPER, valid_prediction
-from prepare_eyeq_cleaned import BASE, BASE_RUN, ROOT, digest, load_annotations, read_rows
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.grade_automorph import (
+    CLASSES, DATA, FIELDS, M0_M1, PROBS, QUALITY_CSV, SPEC_PATH, WRAPPER,
+    valid_prediction, verify_quality_cache,
+)
+from scripts.prepare_eyeq_cleaned import BASE, digest, load_annotations, read_rows
+from src.eyepacs_paths import REFERENCE_SPLIT, REFERENCE_SPLIT_SHA256
 
 
 OUTPUT = ROOT / "manifests" / f"{BASE}_cleaned_full"
 
 
 def main():
-    config = json.loads((BASE_RUN / "config.json").read_text())
-    baseline_path = BASE_RUN / config["data"]["split_manifest"]
-    if digest(baseline_path) != config["data"]["split_sha256"]:
+    baseline_path = REFERENCE_SPLIT
+    if digest(baseline_path) != REFERENCE_SPLIT_SHA256:
         raise ValueError("Baseline manifest checksum mismatch")
     base = read_rows(baseline_path)
+    verify_quality_cache()
     quality = read_rows(QUALITY_CSV)
     labels_path = DATA / "trainLabels.csv"
     labels = read_rows(labels_path)
@@ -28,7 +38,7 @@ def main():
             table[labels.columns].sort_values("image").reset_index(drop=True),
         )
     rows = base.merge(quality, on=["image", "level"], sort=False, validate="one_to_one")
-    manual = load_annotations(DATA / "eyeq").reindex(rows["image"]).reset_index()
+    manual = load_annotations().reindex(rows["image"]).reset_index()
     has_eyeq = manual["quality"].notna()
     if not (rows.loc[has_eyeq, "quality"].eq(manual.loc[has_eyeq, "quality"]).all()
             and rows.loc[has_eyeq, "level"].eq(manual.loc[has_eyeq, "DR_grade"]).all()
@@ -73,9 +83,10 @@ def main():
     filtering.to_csv(OUTPUT / "train_filtering.csv")
     audit = {
         "baseline_manifest": baseline_path.relative_to(ROOT).as_posix(), "baseline_sha256": digest(baseline_path),
-        "quality_labels": str(QUALITY_CSV), "quality_labels_sha256": digest(QUALITY_CSV),
+        "quality_labels": QUALITY_CSV.name, "quality_labels_sha256": digest(QUALITY_CSV),
         "train_labels_sha256": digest(labels_path), "cleaned_sha256": digest(tmp),
-        "quality_model": "configs/automorph_quality.json", "fully_verified_images": len(rows),
+        "quality_model": "configs/automorph_quality.json", "quality_model_sha256": digest(SPEC_PATH),
+        "fully_verified_images": len(rows),
         "counts_by_source": counts.groupby(level="source").sum().to_dict("index"),
         "automorph_preprocessing_counts": rows.loc[~has_eyeq, "quality_preprocessing"].value_counts().to_dict(),
         "m0_empty_boundary_images": rows.loc[rows["quality_preprocessing"] == WRAPPER, "image"].tolist(),

@@ -2,13 +2,19 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import sys
 
 import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.eyepacs_paths import DATASET_ROOT, REFERENCE_SPLIT, REFERENCE_SPLIT_SHA256
+
+
 BASE = "convnext_tiny_5class_no_clahe"
-BASE_RUN = ROOT / "results" / "transfer_learning" / BASE / "20261124T162617Z-fa10ae41"
 OUTPUT = ROOT / "manifests" / f"{BASE}_cleaned"
 EYEQ_COMMIT = "1dcfabb08cd31045de1a4a3ee82e48f6833697aa"
 EYEQ_SHA256 = {
@@ -67,18 +73,17 @@ def summarize(rows):
 
 
 def main():
-    metadata = json.loads((BASE_RUN / "config.json").read_text(encoding="utf-8"))
-    baseline_path = BASE_RUN / metadata["data"]["split_manifest"]
+    baseline_path = REFERENCE_SPLIT
     baseline_hash = digest(baseline_path)
-    if baseline_hash != metadata["data"]["split_sha256"]:
-        raise ValueError("The baseline manifest differs from the recorded run.")
+    if baseline_hash != REFERENCE_SPLIT_SHA256:
+        raise ValueError("The versioned EyePACS reference split has changed.")
     baseline = read_rows(baseline_path)
     if not baseline["split"].isin(SPLITS).all() or not baseline["level"].isin(GRADES).all():
         raise ValueError("Invalid baseline split or DR grade.")
     if (baseline.groupby("patient_id")["split"].nunique() != 1).any():
         raise ValueError("A baseline patient belongs to multiple splits.")
 
-    images_dir = Path(metadata["data"]["images_dir"])
+    images_dir = DATASET_ROOT / "train"
     disk_names = {p.name for p in images_dir.glob("*.jpeg") if p.is_file()}
     missing_files = {f"{image}.jpeg" for image in baseline["image"]} - disk_names
     if missing_files:
