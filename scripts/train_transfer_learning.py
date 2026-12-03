@@ -25,7 +25,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.dataset import EyePACSDataset
 from src.evaluation import TEST_SIZE, sha256_file, verify_checkpoint, verify_split
-from src.eyepacs_paths import DATASET_ROOT, REFERENCE_SPLIT
+from src.eyepacs_paths import DATASET_ROOT, REFERENCE_SPLIT, REFERENCE_SPLIT_SHA256
 from src.numerical_checks import BatchChecks
 from src.splits import create_patient_level_split
 from src.transfer_learning_model import (
@@ -951,12 +951,15 @@ def evaluate_saved_run(output_dir: Path, images_dir: Path = IMAGES_DIR) -> None:
     expected_hash = metadata["data"].get("split_sha256")
     if five_class and expected_hash is None:
         raise ValueError("The five-class run must record its split checksum.")
+    if expected_hash is None:
+        # Older binary metadata did not record a hash and used the full original split.
+        expected_hash = REFERENCE_SPLIT_SHA256
     manifest_path = output_dir / manifest
     versioned_split = (
         PROJECT_ROOT / "manifests" / experiment / "split.csv"
         if experiment in (CLEANED_EXPERIMENT, FULL_CLEANED_EXPERIMENT) else REFERENCE_SPLIT
     )
-    if not manifest_path.exists() and expected_hash is not None:
+    if not manifest_path.exists():
         manifest_path = versioned_split
     labels_df, split_hash = verify_split(manifest_path, expected_hash)
     if five_class and split_hash != sha256_file(versioned_split):

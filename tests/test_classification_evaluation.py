@@ -35,6 +35,14 @@ class ClassificationEvaluationTest(unittest.TestCase):
         self.assertAlmostEqual(loss, nn.functional.binary_cross_entropy_with_logits(logits[:, 0], labels).item())
         self.assertEqual((scores["tn"], scores["fp"], scores["fn"], scores["tp"]), (1, 1, 0, 1))
 
+    def test_grade_argmax_and_aggregated_dr_can_disagree(self):
+        probs = torch.tensor([[0.40, 0.20, 0.15, 0.15, 0.10], [0.70, 0.10, 0.08, 0.07, 0.05]])
+        loader = DataLoader(TensorDataset(probs.log(), torch.tensor([1, 0])), batch_size=2)
+        scores = evaluate_grades(nn.Identity(), loader, torch.device("cpu"), split="test")
+        self.assertEqual(scores["test_grade_1_pred_0"], 1)
+        self.assertEqual(scores["test_binary_tp"], 1)
+        self.assertEqual(scores["test_binary_tn"], 1)
+
     def test_holdout_and_manifest_integrity(self):
         rows, _ = verify_split(REFERENCE_SPLIT, REFERENCE_SPLIT_SHA256)
         self.assertEqual(rows["split"].eq("test").sum(), TEST_SIZE)
