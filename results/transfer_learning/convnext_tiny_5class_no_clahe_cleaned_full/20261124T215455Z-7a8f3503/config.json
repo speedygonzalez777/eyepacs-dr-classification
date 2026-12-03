@@ -1,0 +1,50 @@
+{
+  "experiment": "convnext_tiny_5class_no_clahe_cleaned_full",
+  "run_id": "20261124T215455Z-7a8f3503",
+  "training": {
+    "model_name": "convnext_tiny",
+    "training_mode": "full_finetune",
+    "preprocessing": "crop_resize",
+    "image_size": 512,
+    "batch_size": 15,
+    "num_epochs": 30,
+    "learning_rate": 0.0001,
+    "classifier_learning_rate": 0.0001,
+    "weight_decay": 0.01,
+    "classifier_dropout": 0.3,
+    "early_stopping_patience": 4,
+    "random_seed": 42,
+    "num_workers": 3,
+    "pin_memory": true,
+    "dataloader_seed": 42,
+    "use_scheduler": false,
+    "backbone_learning_rate": 1e-05
+  },
+  "classes": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "target": "level",
+  "pretrained_weights": "ConvNeXt_Tiny_Weights.IMAGENET1K_V1",
+  "optimizer": "AdamW",
+  "loss": "CrossEntropyLoss",
+  "scheduler": null,
+  "amp_dtype": "bfloat16",
+  "cudnn_benchmark": true,
+  "checkpoint_monitor": "val_binary_bce",
+  "early_stopping_monitor": "val_binary_bce",
+  "min_delta_binary_bce": 0.001,
+  "binary_threshold": 0.5,
+  "data": {
+    "images_dir": "F:\\ZPB\\dataset\\original\\train",
+    "split_manifest": "split.csv",
+    "source_split": "F:\\ZPB\\eyepacs-dr-classification\\manifests\\convnext_tiny_5class_no_clahe_cleaned_full\\split.csv",
+    "split_sha256": "405f78b1613a8a347894834ce97b8731f7293464e5edb1bb087cab77a3b084fa",
+    "augmentation_splits": [
+      "train"
+    ]
+  }
+}

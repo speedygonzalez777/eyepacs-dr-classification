@@ -1,0 +1,2 @@
+test_loss,test_roc_auc,test_pr_auc,test_balanced_accuracy,test_precision,test_recall,test_specificity,test_f1,test_tn,test_fp,test_fn,test_tp,run_id,checkpoint_epoch,sample_count,split_sha256,checkpoint_sha256,parameters,device
+0.3668891328158992,0.8910470112151694,0.84315592762774,0.8301362007168459,0.7393132445690259,0.7562724014336918,0.904,0.7476966690290574,3503,372,340,1055,20261122T234158Z-471a5386,17,5270,886b344c0ac6bb1a72eb00fb0b95eec64fa8b2c4a137587da0d9b96908088371,edccc5d4302d77a5c6d75e68828adef0b63b46c4749daedffd383679bcda1731,10697769,cuda
