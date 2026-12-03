@@ -101,6 +101,88 @@ def grade_class_metrics(
     return matrix, pd.DataFrame(rows)
 
 
+def binary_metrics_at_threshold(
+    true_binary: np.ndarray,
+    probabilities: np.ndarray,
+    threshold: float,
+) -> dict[str, float | int]:
+    predictions = (probabilities >= threshold).astype(np.int64)
+    tn, fp, fn, tp = confusion_matrix(true_binary, predictions, labels=(0, 1)).ravel()
+    sensitivity = tp / (tp + fn) if tp + fn else 0.0
+    specificity = tn / (tn + fp) if tn + fp else 0.0
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    f1 = 2 * precision * sensitivity / (precision + sensitivity) if precision + sensitivity else 0.0
+    return {
+        "threshold": float(threshold),
+        "sensitivity": float(sensitivity),
+        "specificity": float(specificity),
+        "precision": float(precision),
+        "f1": float(f1),
+        "balanced_accuracy": float((sensitivity + specificity) / 2),
+        "accuracy": float((tn + tp) / (tn + fp + fn + tp)),
+        "tn": int(tn),
+        "fp": int(fp),
+        "fn": int(fn),
+        "tp": int(tp),
+    }
+
+
+def select_threshold_for_sensitivity(
+    true_binary: np.ndarray,
+    probabilities: np.ndarray,
+    minimum_sensitivity: float,
+) -> tuple[pd.DataFrame, dict[str, float | int]]:
+    true_binary = np.asarray(true_binary, dtype=np.int64)
+    probabilities = np.asarray(probabilities, dtype=np.float64)
+    if true_binary.ndim != 1 or probabilities.shape != true_binary.shape:
+        raise ValueError("Binary labels and probabilities must be one-dimensional arrays of equal size.")
+    if not np.isin(true_binary, (0, 1)).all():
+        raise ValueError("Binary labels must contain only 0 and 1.")
+    if not np.isfinite(probabilities).all() or ((probabilities < 0) | (probabilities > 1)).any():
+        raise ValueError("Probabilities must be finite values between 0 and 1.")
+    if not 0 < minimum_sensitivity <= 1:
+        raise ValueError("Minimum sensitivity must be greater than 0 and at most 1.")
+    if np.unique(true_binary).size != 2:
+        raise ValueError("Threshold selection requires both healthy and DR samples.")
+
+    thresholds = np.unique(np.concatenate(([0.0], probabilities)))
+    rows = []
+    for threshold in thresholds:
+        metrics = binary_metrics_at_threshold(true_binary, probabilities, float(threshold))
+        metrics["meets_minimum_sensitivity"] = bool(
+            metrics["sensitivity"] >= minimum_sensitivity
+        )
+        rows.append(metrics)
+    sweep = pd.DataFrame(rows)
+    eligible = sweep.loc[sweep["sensitivity"] >= minimum_sensitivity]
+    if eligible.empty:
+        raise ValueError("No candidate threshold reaches the requested minimum sensitivity.")
+    selected_row = eligible.sort_values(
+        ["specificity", "threshold"],
+        ascending=False,
+    ).iloc[0]
+    selected = {
+        key: value.item() if isinstance(value, np.generic) else value
+        for key, value in selected_row.to_dict().items()
+    }
+    return sweep, selected
+
+
+def configured_binary_threshold(metadata: dict) -> float:
+    inference_config = metadata.get("inference", {})
+    evaluation_config = metadata.get("evaluation", {})
+    threshold = float(metadata.get(
+        "binary_threshold",
+        inference_config.get(
+            "decision_threshold",
+            evaluation_config.get("threshold", 0.5),
+        ),
+    ))
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"Binary threshold must be between 0 and 1, got {threshold}.")
+    return threshold
+
+
 def create_run_model(metadata: dict) -> tuple[nn.Module, bool]:
     training = metadata.get("training", {})
     if metadata.get("classes") == list(GRADES):
@@ -142,7 +224,15 @@ def run_analysis(
     images_dir_override: Path | None = None,
     output_dir_override: Path | None = None,
     device_name: str = "auto",
+    threshold_override: float | None = None,
+    find_threshold: bool = False,
+    minimum_sensitivity: float = 0.90,
 ) -> Path:
+    if find_threshold and split != "val":
+        raise ValueError("Threshold selection is only allowed on the validation split.")
+    if find_threshold and threshold_override is not None:
+        raise ValueError("Do not combine threshold selection with a fixed threshold.")
+
     config_path = run_dir / "config.json"
     checkpoint_path = run_dir / "best_model.pt"
     if not config_path.is_file():
@@ -208,11 +298,8 @@ def run_analysis(
     amp_enabled = device.type == "cuda" and not full_efficientnet
     amp_dtype = torch.bfloat16 if training.get("model_name") == "convnext_tiny" else None
 
-    evaluation_config = metadata.get("evaluation", {})
-    threshold = float(metadata.get(
-        "binary_threshold",
-        evaluation_config.get("threshold", 0.5),
-    ))
+    configured_threshold = configured_binary_threshold(metadata)
+    threshold = configured_threshold if threshold_override is None else float(threshold_override)
     if not 0.0 <= threshold <= 1.0:
         raise ValueError(f"Binary threshold must be between 0 and 1, got {threshold}.")
     output_dir = output_dir_override or run_dir / f"error_analysis_{split}"
@@ -221,7 +308,6 @@ def run_analysis(
 
     all_grades = []
     all_binary_probabilities = []
-    all_binary_predictions = []
     all_image_names = []
     all_grade_predictions = []
     with torch.inference_mode():
@@ -237,15 +323,23 @@ def run_analysis(
                 all_grade_predictions.append(grade_predictions)
             else:
                 binary_probabilities = torch.sigmoid(logits.reshape(-1)).cpu().numpy()
-            binary_predictions = (binary_probabilities >= threshold).astype(np.int64)
             all_grades.append(grades_np)
             all_binary_probabilities.append(binary_probabilities)
-            all_binary_predictions.append(binary_predictions)
             all_image_names.extend(image_names)
 
     true_grades = np.concatenate(all_grades)
     binary_probabilities = np.concatenate(all_binary_probabilities)
-    binary_predictions = np.concatenate(all_binary_predictions)
+    if find_threshold:
+        sweep, selection = select_threshold_for_sensitivity(
+            (true_grades > 0).astype(np.int64),
+            binary_probabilities,
+            minimum_sensitivity,
+        )
+        threshold = float(selection["threshold"])
+    else:
+        sweep = None
+        selection = None
+    binary_predictions = (binary_probabilities >= threshold).astype(np.int64)
     true_binary = (true_grades > 0).astype(np.int64)
     binary_errors = binary_errors_by_grade(true_grades, binary_predictions)
     binary_matrix = confusion_matrix(true_binary, binary_predictions, labels=(0, 1))
@@ -253,6 +347,8 @@ def run_analysis(
     output_dir.mkdir(parents=True)
 
     binary_errors.to_csv(output_dir / "binary_errors_by_grade.csv", index=False)
+    if sweep is not None:
+        sweep.to_csv(output_dir / "threshold_sweep.csv", index=False)
     pd.DataFrame(
         binary_matrix,
         index=("true_healthy", "true_dr"),
@@ -293,6 +389,11 @@ def run_analysis(
         "model_type": "five_class" if five_class else "binary",
         "samples": int(len(true_grades)),
         "binary_threshold": threshold,
+        "threshold_source": (
+            "validation_sweep" if find_threshold
+            else "command_line" if threshold_override is not None
+            else "run_config"
+        ),
         "binary_errors": error_count,
         "binary_error_rate": error_count / len(true_grades),
         "binary_confusion_matrix": {
@@ -309,12 +410,24 @@ def run_analysis(
         summary["grade_metrics"] = class_metrics.astype(object).where(
             pd.notna(class_metrics), None
         ).to_dict(orient="records")
+    if selection is not None:
+        summary["threshold_selection"] = {
+            "criterion": "highest specificity at or above minimum sensitivity",
+            "minimum_sensitivity": minimum_sensitivity,
+            **selection,
+        }
     (output_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
 
     print(f"Analyzed {len(true_grades)} {split} samples; binary error rate: {error_count / len(true_grades):.4f}")
+    if selection is not None:
+        print(
+            f"Selected threshold {threshold:.8f} on validation "
+            f"(sensitivity: {selection['sensitivity']:.4f}, "
+            f"specificity: {selection['specificity']:.4f})."
+        )
     print("Binary mistakes by true EyePACS grade (sorted by error rate):")
     ranked = binary_errors.sort_values(["error_rate", "binary_errors"], ascending=False, na_position="last")
     for row in ranked.itertuples(index=False):
@@ -337,6 +450,17 @@ def main() -> None:
     parser.add_argument("--images-dir", type=Path, help="Override the image directory saved in config.json.")
     parser.add_argument("--output-dir", type=Path, help="Override the new analysis output directory.")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument(
+        "--find-threshold",
+        action="store_true",
+        help="Select the most specific threshold meeting --min-sensitivity; requires --split val.",
+    )
+    parser.add_argument("--min-sensitivity", type=float, default=0.90)
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        help="Apply a threshold selected earlier on validation; does not tune it.",
+    )
     args = parser.parse_args()
     run_analysis(
         args.run_dir,
@@ -344,6 +468,9 @@ def main() -> None:
         images_dir_override=args.images_dir,
         output_dir_override=args.output_dir,
         device_name=args.device,
+        threshold_override=args.threshold,
+        find_threshold=args.find_threshold,
+        minimum_sensitivity=args.min_sensitivity,
     )
 
 
