@@ -262,7 +262,15 @@ After selecting a checkpoint, inspect its errors on the held-out test split:
 python scripts/analyze_class_errors.py results/transfer_learning/<experiment>/<run_id>
 ```
 
-The script loads the run's `best_model.pt`, `config.json`, and saved `split.csv`, then writes its reports to `error_analysis_test/` inside the run directory. `binary_errors_by_grade.csv` shows binary false positives/false negatives and error rates for each original EyePACS grade (0 = no DR; 1 = mild; 2 = moderate; 3 = severe non-proliferative; 4 = proliferative DR). `misclassified_samples.csv` lists affected images and their predicted DR probabilities. Five-grade checkpoints also produce `grade_confusion_matrix.csv` and `grade_class_metrics.csv`, showing which grades are confused with one another. Use `--split val` for validation analysis; test is the default. If the image path stored in the run configuration is unavailable, supply `--images-dir PATH`.
+The script loads the run's `best_model.pt`, `config.json`, and saved `split.csv`, then writes its reports to `error_analysis_test/` inside the run directory. If `config.json` contains `inference.decision_threshold`, it is used by default; `--threshold` explicitly overrides it. `binary_errors_by_grade.csv` shows binary false positives/false negatives and error rates for each original EyePACS grade (0 = no DR; 1 = mild; 2 = moderate; 3 = severe non-proliferative; 4 = proliferative DR). `misclassified_samples.csv` lists affected images and their predicted DR probabilities. Five-grade checkpoints also produce `grade_confusion_matrix.csv` and `grade_class_metrics.csv`, showing which grades are confused with one another. Use `--split val` for validation analysis; test is the default. If the image path stored in the run configuration is unavailable, supply `--images-dir PATH`.
+
+To select a threshold on validation that achieves at least 90% DR sensitivity while maximizing specificity, run:
+
+```powershell
+python scripts/analyze_class_errors.py results/transfer_learning/<experiment>/<run_id> --split val --find-threshold --min-sensitivity 0.90
+```
+
+The selected threshold and its validation metrics are saved in `error_analysis_val/summary.json`; the full candidate table is `threshold_sweep.csv`. Apply that fixed threshold to the test set only after selection, using `--threshold <value>` and a new output directory. The test split must not be used to select or adjust the threshold.
 
 ## TensorBoard
 
