@@ -1,6 +1,6 @@
 # Local datasets and data directories
 dataset/
-data/
+/data/
 datasets/
 
 # Archives
@@ -12,8 +12,17 @@ datasets/
 *.png
 
 # Outputs
-results/
-results/dinov3_linear_probe/
+/results/*
+!/results/classification/
+/results/classification/**
+!/results/classification/**/
+!/results/classification/**/config.json
+!/results/classification/**/history.csv
+!/results/classification/**/test_results.csv
+!/results/classification/**/diagnosis.json
+!/results/classification/**/numerics.jsonl
+tensorboard/
+embeddings/
 runs/
 events.out.tfevents*
 *.pt

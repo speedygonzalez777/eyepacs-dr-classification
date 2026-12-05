@@ -2,7 +2,7 @@
 
 Everyone downloads the original dataset themselves; this script then produces
 exactly the same cleaned dataset on every machine, driven by
-metadata/manifest.csv (which lives in git). Originals are only read, never
+manifests/clean_dataset/manifest.csv (which lives in git). Originals are only read, never
 modified or deleted.
 
 Output (--dst):
@@ -43,7 +43,8 @@ from tqdm import tqdm
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.data_cleaning import (  # noqa: E402
+from src.eyepacs_paths import DEFAULT_DATASET_ROOT, CLEAN_DATASET_MANIFEST
+from src.data.data_cleaning import (  # noqa: E402
     CACHE_EXT,
     DEFAULT_JPEG_QUALITY,
     DEFAULT_SIZE,
@@ -52,8 +53,8 @@ from src.data_cleaning import (  # noqa: E402
     save_rgb_jpeg,
 )
 
-DEFAULT_MANIFEST = PROJECT_ROOT / "metadata" / "manifest.csv"
-DEFAULT_SRC = PROJECT_ROOT / "dataset" / "original" / "train"
+DEFAULT_MANIFEST = CLEAN_DATASET_MANIFEST
+DEFAULT_SRC = DEFAULT_DATASET_ROOT / "train"
 SRC_EXT = ".jpeg"
 LABEL_COLUMNS = ["image", "level", "binary_label", "patient_id", "side", "split"]
 

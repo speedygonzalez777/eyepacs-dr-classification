@@ -1,6 +1,13 @@
-# These files are signed or referenced by byte-level SHA-256 checks.
-manifests/**/split.csv -text whitespace=cr-at-eol
-manifests/eyepacs_patient_split.csv -text whitespace=cr-at-eol
-manifests/eyeq/*.csv -text
-results/**/split.csv text eol=crlf
-configs/automorph_quality.json text eol=lf
+# Byte-level identities used by training, evaluation and historical receipts.
+manifests/**/*.csv text eol=crlf
+manifests/**/*.json text eol=crlf
+manifests/**/split.csv -text !eol whitespace=cr-at-eol
+manifests/train_eval/*.csv -text !eol whitespace=cr-at-eol
+manifests/clean_dataset/manifest.csv -text !eol whitespace=cr-at-eol
+metadata/eyeq/*.csv -text
+configs/*.json text eol=lf
+results/classification/**/*.csv text eol=crlf
+results/classification/**/*.json text eol=crlf
+results/classification/**/*.jsonl text eol=crlf
+events.out.tfevents* binary
+metadata/automorph/qualityLabels.csv -text whitespace=cr-at-eol

@@ -1,11 +1,14 @@
 import csv
 from pathlib import Path
 from pathlib import PurePosixPath
+import sys
 import shutil
 import zipfile
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DATASET_ROOT = PROJECT_ROOT / "dataset" / "original"
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.eyepacs_paths import DEFAULT_DATASET_ROOT as DATASET_ROOT
 DOWNLOAD_DIR = PROJECT_ROOT / "dataset" / "kagglehub_download"
 DATASET_HANDLE = "dreamer07/eyepacs"
 

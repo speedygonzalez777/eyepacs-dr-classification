@@ -1,9 +1,8 @@
 # EyeQ quality labels
 
-The `eyeq_quality` column of `metadata/manifest.csv` (Good / Usable / Reject) comes
+The `eyeq_quality` column of `manifests/clean_dataset/manifest.csv` (Good / Usable / Reject) comes
 from `Label_EyeQ_train.csv`: manual image quality grades for 12,543 images of the
-Kaggle EyePACS **train** set. The file itself is kept on the
-`users/rmichal/data-cleaning` branch.
+Kaggle EyePACS **train** set. Both original EyeQ annotation files are versioned in this directory. The clean-dataset contribution originated on the `users/rmichal/data-cleaning` branch.
 
 - Source: https://github.com/HzFu/EyeQ, file `data/Label_EyeQ_train.csv`,
   commit `1dcfabb08cd31045de1a4a3ee82e48f6833697aa`.

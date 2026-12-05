@@ -1,0 +1,54 @@
+{
+  "experiment": "mobilenetv3_large_5class",
+  "run_id": "20261204T152545Z-3fcf99c5",
+  "training": {
+    "model_name": "mobilenetv3_large",
+    "training_mode": "full_finetune",
+    "preprocessing": "crop_clahe_resize",
+    "image_size": 512,
+    "batch_size": 32,
+    "num_epochs": 30,
+    "learning_rate": 3e-05,
+    "classifier_learning_rate": 0.0001,
+    "weight_decay": 0.01,
+    "classifier_dropout": 0.3,
+    "early_stopping_patience": 4,
+    "random_seed": 42,
+    "num_workers": 3,
+    "pin_memory": true,
+    "preprocessed": true,
+    "prefetch_factor": 1,
+    "persistent_workers": true,
+    "dataloader_seed": 42,
+    "use_scheduler": false,
+    "backbone_learning_rate": 1e-05
+  },
+  "classes": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "target": "level",
+  "pretrained_weights": "mobilenetv3_large_100.ra_in1k",
+  "optimizer": "AdamW",
+  "loss": "CrossEntropyLoss",
+  "scheduler": null,
+  "amp_dtype": "bfloat16",
+  "cudnn_benchmark": true,
+  "checkpoint_monitor": "val_binary_bce",
+  "early_stopping_monitor": "val_binary_bce",
+  "min_delta_binary_bce": 0.001,
+  "binary_threshold": 0.5,
+  "data": {
+    "dataset": "clean_dataset",
+    "images_dir": "F:\\ZPB\\dataset\\original\\train",
+    "split_manifest": "manifest.csv",
+    "source_split": "manifests/clean_dataset/manifest.csv",
+    "split_sha256": "eb1cff9611774ce6e66e8343d545b34fc2c17f93656bb10dad28b39aafb2e1ad",
+    "augmentation_splits": [
+      "train"
+    ]
+  }
+}

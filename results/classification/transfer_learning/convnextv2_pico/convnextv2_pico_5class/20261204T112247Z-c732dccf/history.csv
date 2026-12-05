@@ -1,0 +1,2 @@
+epoch,train_5class_ce,val_5class_ce,val_binary_bce,val_5class_accuracy,val_5class_macro_f1,val_binary_roc_auc,val_binary_pr_auc,val_binary_balanced_accuracy,val_binary_precision,val_binary_recall,val_binary_specificity,val_binary_f1,val_binary_tn,val_binary_fp,val_binary_fn,val_binary_tp
+1,0.662015566887575,0.5712652953218393,0.3381670291837139,0.8162559446606139,0.5278498680267644,0.8793496375326804,0.828145908494781,0.7958214401528029,0.897316219369895,0.6176706827309237,0.973972197574682,0.7316841103710752,3293,88,476,769
