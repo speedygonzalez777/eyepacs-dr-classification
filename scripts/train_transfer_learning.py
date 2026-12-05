@@ -440,6 +440,7 @@ def evaluate(
     phase: str = "val",
     use_amp: bool = True,
     amp_dtype: torch.dtype | None = None,
+    decision_threshold: float = EVALUATION_THRESHOLD,
 ) -> tuple[float, dict[str, float]]:
     model.eval()
 
@@ -484,7 +485,7 @@ def evaluate(
     labels_np = np.concatenate(all_labels)
     probabilities_np = np.concatenate(all_probabilities)
 
-    metrics = calculate_binary_metrics(labels_np, probabilities_np)
+    metrics = calculate_binary_metrics(labels_np, probabilities_np, threshold=decision_threshold)
     average_loss = total_loss / total_samples
 
     return average_loss, metrics
@@ -876,6 +877,7 @@ def evaluate_checkpoint(
     *,
     checkpoint: dict | None = None,
     result_info: dict | None = None,
+    decision_threshold: float = EVALUATION_THRESHOLD,
 ) -> None:
     print("\nLoading best model for final test evaluation...")
     if checkpoint is None:
@@ -890,6 +892,7 @@ def evaluate_checkpoint(
     test_loss, test_metrics = evaluate(
         model, test_loader, nn.BCEWithLogitsLoss(), device, use_amp=not full_b3,
         amp_dtype=torch.bfloat16 if checkpoint.get("model_name") == "convnext_tiny" else None,
+        decision_threshold=decision_threshold,
     )
     if not all(np.isfinite(value) for value in (test_loss, *test_metrics.values())):
         raise FloatingPointError("Non-finite binary test metrics.")
@@ -1026,8 +1029,19 @@ def evaluate_saved_run(output_dir: Path, images_dir: Path = IMAGES_DIR) -> None:
               f"macro F1: {scores['test_5class_macro_f1']:.4f}", flush=True)
         pd.DataFrame([{**info, **scores}]).to_csv(output_dir / "test_results.csv", index=False, mode="x")
     else:
+        decision_threshold = float(
+            metadata.get("inference", {}).get(
+                "decision_threshold",
+                metadata.get("evaluation", {}).get("threshold", EVALUATION_THRESHOLD),
+            )
+        )
+        if not 0.0 <= decision_threshold <= 1.0:
+            raise ValueError(
+                f"Binary threshold must be between 0 and 1, got {decision_threshold}."
+            )
         evaluate_checkpoint(model, loader, device, output_dir, metadata.get("run_id"),
-                            checkpoint=checkpoint, result_info=info)
+                            checkpoint=checkpoint, result_info=info,
+                            decision_threshold=decision_threshold)
 
 
 def main() -> None:
