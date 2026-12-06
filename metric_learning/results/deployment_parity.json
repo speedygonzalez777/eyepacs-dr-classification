@@ -1,0 +1,16 @@
+{
+  "neural": {
+    "fitting_eyes": 8,
+    "max_score_delta": 0.0,
+    "preprocessing_pixel_and_mask_parity": true,
+    "grade_and_threshold_decisions_identical": true,
+    "deployed_parameters": 4797057
+  },
+  "descriptor": {
+    "fitting_eyes": 8,
+    "max_score_delta": 0.0,
+    "preprocessing_pixel_and_mask_parity": true,
+    "grade_and_threshold_decisions_identical": true,
+    "deployed_parameters": 4015234
+  }
+}

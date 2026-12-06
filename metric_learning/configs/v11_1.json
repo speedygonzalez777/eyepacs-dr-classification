@@ -1,0 +1,18 @@
+{
+  "side": 512,
+  "seeds": [11042, 11099, 11137],
+  "batch_grades": [6, 4, 5, 3, 2],
+  "microbatch": 5,
+  "stops": [400, 1000, 1800, 3400],
+  "selected_update": 3400,
+  "warmup": 120,
+  "horizon": 10000,
+  "encoder_lr": 0.00015,
+  "head_lr": 0.0004,
+  "weight_decay": 0.0001,
+  "temperature": 0.1,
+  "supcon_weight": 0.15,
+  "precision": "bf16",
+  "image_size": 512,
+  "pretraining": "torchvision EfficientNet_B0_Weights.IMAGENET1K_V1"
+}

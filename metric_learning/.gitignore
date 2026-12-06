@@ -1,0 +1,5 @@
+*.pt
+*.pth
+*.npz
+*.npy
+__pycache__/

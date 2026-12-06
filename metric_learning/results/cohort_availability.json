@@ -1,0 +1,9 @@
+{
+  "status": "UNVERIFIED",
+  "original_fitting_patient_groups": 12294,
+  "original_fitting_patient_groups_accounted_for": 12294,
+  "accounted_for_roles": ["V11 fit", "V11 selection", "V11 calibration", "V11 observed reserve", "previously observed V10 primary", "previously observed V10 reserve"],
+  "original_validation": "Previously used by earlier project versions.",
+  "designated_final_test": "Membership metadata was audited. Labels, images, and model scores were not accessed.",
+  "team": "No available run-bound model, membership, and score package supports a common untouched cohort."
+}

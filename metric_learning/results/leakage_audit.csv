@@ -1,0 +1,14 @@
+check,status,evidence
+Patient roles,VERIFIED,All V11 patient groups have both eyes and appear in one role.
+Original split,VERIFIED,"Only eye IDs, patient IDs and split membership were read from the existing manifest. No final-test labels, images or predictions were loaded."
+Historical exposures,VERIFIED,V8–V11 role overlaps are recorded in exposure_matrix.csv. Old fitting exposure is excluded from the locked B0 lineage.
+Normalization and neighbors,VERIFIED,ImageNet RGB constants are fixed. Probe centering and kNN banks use V11 fitting only. No metadata or labels enter the neural forward pass.
+Calibration timing,VERIFIED,V11 evaluation receipt pins the decision lock. Reproduction reuses its probe coefficients and calibration parameters.
+Weight origin,VERIFIED,https://download.pytorch.org/models/efficientnet_b0_rwightman-7f5810bc.pth
+Within-EyePACS duplicates,VERIFIED,"{'candidates': 1797, 'exact': 0, 'confirmed_near': 0, 'max_nonidentical_correlation': 0.9241956472396851}"
+Duplicate limitations,VERIFIED,Saved SHA-256 and 64-bit DCT hashes were reindexed across V11 roles. Shortlist uses Hamming ≤2 and structural cosine ≥0.985. Transformed copies and repeat acquisitions may evade it.
+External masks,VERIFIED,IDRiD/DDR groups separate across roles. V11 B0 did not use external lesion fitting. Cross-corpus screen is inherited from V11.
+External identities,UNVERIFIED,Enrollment identity overlap across retinal datasets and the complete ImageNet training membership are unavailable.
+Team manifests,UNVERIFIED,Both cleaned manifests exist. Neither is bound by an authenticated training receipt to the reported team run IDs.
+Fresh common cohort,UNVERIFIED,The V11 reserve was previously scored. The original validation was used by earlier project versions. The designated final test is sealed and team exposure is unresolved.
+Shuffled labels,VERIFIED,"500 permutations of any-DR labels. {'permutations': 500, 'mean': 0.4994202839163182, 'sd': 0.009388086827577927, 'p025': 0.48179556696230863, 'p975': 0.5175185667811693}. This check tests the metric pipeline."

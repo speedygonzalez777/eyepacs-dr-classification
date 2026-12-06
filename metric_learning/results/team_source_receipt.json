@@ -1,0 +1,12 @@
+{
+  "status": "UNVERIFIED",
+  "source": "https://docs.google.com/spreadsheets/d/17SNz936YBwlWlh84D0h0Cdhx0x2-OPI9hJOXn8T77Bc/edit#gid=1701",
+  "team_repo": "https://github.com/speedygonzalez777/eyepacs-dr-classification",
+  "inspected_local_remote_ref": "b9e2f6aac79c13feda7673e085fb6c90c47ff37c",
+  "repository_release_count": 0,
+  "repository_actions_artifact_count": 0,
+  "drive_run_id_search": "The two highlighted run IDs returned the comparison spreadsheet and no raw run artifacts.",
+  "candidate_source": "scripts/train_transfer_learning.py declares a 512-pixel default, Torchvision ConvNeXt-Tiny weights, and selectable validation AUC or loss checkpointing. These defaults are not authenticated per-run settings.",
+  "candidate_manifest_mismatch": "Both cleaned local manifests contain 5,270 nominal test memberships. The live team row reports 4,608 evaluated eyes. The cleaned-full and cleaned fitting rosters overlap 1,943 and 2,127 V11 reserve patients. Neither manifest can be assumed to bind the reported checkpoint.",
+  "missing": ["Exact team checkpoint binaries", "Run-bound fit and validation membership with excluded eyes", "Run-bound evaluation IDs and per-eye probabilities", "Per-run preprocessing, objective, and metric definitions"]
+}

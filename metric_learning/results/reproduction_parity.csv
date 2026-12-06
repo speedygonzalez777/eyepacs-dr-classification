@@ -1,0 +1,6 @@
+readout,max_probability_delta,mean_probability_delta,tolerance,eye_mismatches,label_mismatches,argmax_agreement,reference,early_decision_agreement
+neural,1.8632250520234095e-08,3.362498703701934e-10,2e-05,0,0,1.0,stored probabilities,1.0
+descriptor,0.0,0.0,2e-05,0,0,1.0,stored probabilities,1.0
+projection,0.0,0.0,2e-05,0,0,1.0,stored probabilities,1.0
+descriptor_knn,0.0,0.0,5e-05,0,0,1.0,reconstructed from pinned V11 embeddings,
+projection_knn,0.0,0.0,5e-05,0,0,1.0,reconstructed from pinned V11 embeddings,

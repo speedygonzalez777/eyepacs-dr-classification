@@ -1,0 +1,3 @@
+update,sha256,selection_auc_reported,selection_auc_regenerated,used_for_locked_evaluation,weight_url
+1800,d4e485c1d6a5a1bc269425b1cf3d5f824484de4511fb70f269e1fa2df203e1e2,0.8652802292698665,0.8652802292698665,False,https://download.pytorch.org/models/efficientnet_b0_rwightman-7f5810bc.pth
+3400,e20906767187d405facb98aaeb65ca195ddcff41d072c1c4bfc2e2121f0e57c1,0.8653086982102526,0.8653086982102526,True,https://download.pytorch.org/models/efficientnet_b0_rwightman-7f5810bc.pth

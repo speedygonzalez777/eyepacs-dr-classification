@@ -7,6 +7,8 @@ Binary diabetic retinopathy classification on EyePACS fundus images:
 
 The current training pipeline uses a patient-level split, selectable transfer-learning models, and selectable preprocessing variants for comparing image preparation strategies.
 
+The [metric-learning research package](metric_learning/README.md) provides the five-grade V11.1 EfficientNet-B0 deployments, reproducibility instructions, and [Polish presentation materials](presentation_assets/metric_learning/ASSET_INDEX.md).
+
 ## Project Structure
 
 - `scripts/train_transfer_learning.py` - main transfer-learning training script.

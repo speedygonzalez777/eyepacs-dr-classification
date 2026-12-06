@@ -1,0 +1,18 @@
+{
+  "original_checkpoint_sha256": "e20906767187d405facb98aaeb65ca195ddcff41d072c1c4bfc2e2121f0e57c1",
+  "original_decision_lock_sha256": "faaa34626caf0c1974ab14cd3f56d646488151da45ce86e20bd75969f1818fb2",
+  "checkpoint_updates": 3400,
+  "distribution": "Private local export",
+  "deployments": {
+    "v11_1_b0_neural.pt": {
+      "sha256": "50ef5b78b2f82cc9a434f51e705a72fab49c82f937712844ac6caabf3ff10244",
+      "bytes": 19490649,
+      "learned_parameters": 4797057
+    },
+    "v11_1_b0_descriptor.pt": {
+      "sha256": "782b5f09f280bd277c2dbbed308632ae4d9de1f6a854dcd3f987052b65888cb1",
+      "bytes": 16367009,
+      "learned_parameters": 4015234
+    }
+  }
+}

@@ -1,0 +1,14 @@
+version,method,endpoint,cohort,auc
+V1,Rekonstrukcja,Any DR,Pierwotna walidacja,0.4957
+V2,Inpainting,Any DR,Pierwotna walidacja,0.4945
+V3,Restauracja,Any DR,Pierwotna walidacja,0.6614
+V4,Własny D6000,Any DR,Pierwotna walidacja,0.7784378144
+V5,Specjalista,DR0/DR1,Pierwotna walidacja,0.6278
+V6,Fuzja global–local,DR0/DR1,Pierwotna walidacja,0.6159
+V7,Segmentacja zmian,DR0/DR1,Podzbiór wewnętrzny,0.5375
+V8,ConvNeXt + MLP,DR0/DR1,Wewnętrzne 2974 oczu,0.7668881398
+V9,Student global–local,DR0/DR1,Wewnętrzne 2974 oczu,0.5386560011550294
+V10,Encoder globalny,DR0/DR1,Wewnętrzne 2974 oczu,0.5943806155
+V11,Własny 896D,Any DR,"Rezerwa V11, 4400 oczu",0.7078232737005148
+V11.1,B0 neural,Any DR,"Ta sama rezerwa, odtworzenie",0.8589821485549655
+V11.1,B0 sonda,Any DR,"Ta sama rezerwa, odtworzenie",0.8616002055438741
