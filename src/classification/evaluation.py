@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.classification.binary_operating_points import MAX_BINARY_THRESHOLD
+from src.classification.checkpoint_selection import BCE_MONITOR, CHECKPOINT_MONITORS, F2_MONITOR, GRADE_CE_MONITOR, TUNED_THRESHOLD
 from src.eyepacs_paths import DATASET_MANIFESTS, REFERENCE_SPLIT, REFERENCE_SPLIT_SHA256
 
 
@@ -75,7 +77,7 @@ def read_dataset(name: str) -> tuple[pd.DataFrame, str]:
     return rows.reset_index(drop=True), sha256_file(path)
 
 
-def verify_checkpoint(checkpoint, metadata, config, history, split_hash, five_class):
+def verify_checkpoint(checkpoint, metadata, config, history, split_hash, five_class, *, use_best_val_ce=False):
     for key in ("run_id", "experiment"):
         if checkpoint.get(key) != metadata.get(key):
             raise ValueError(f"Checkpoint {key} does not match the run configuration.")
@@ -87,19 +89,53 @@ def verify_checkpoint(checkpoint, metadata, config, history, split_hash, five_cl
             raise ValueError(f"Checkpoint {key} does not match the run configuration.")
     if checkpoint.get("split_sha256", split_hash) != split_hash:
         raise ValueError("The checkpoint was saved with a different split.")
+    if config.training_mode == "from_scratch":
+        expected = {key: value for key, value in metadata["training"].items() if key.startswith("lens_")}
+        if checkpoint.get("lens_model_settings") != expected:
+            raise ValueError("The checkpoint's LENS architecture differs from the run configuration.")
     epoch = checkpoint["epoch"]
     selected = history.loc[history["epoch"].eq(epoch)]
     limit = metadata.get("training", {}).get("num_epochs")
     if not isinstance(epoch, int) or epoch < 1 or (limit is not None and epoch > limit) or len(selected) != 1:
         raise ValueError("Checkpoint epoch is missing or ambiguous in the run history.")
     monitor, saved_key = ("val_roc_auc", "best_val_roc_auc")
+    primary_monitor = None
     if five_class:
-        monitor, saved_key = ("val_binary_bce", "best_val_binary_bce")
+        primary_monitor = metadata.get("checkpoint_monitor", BCE_MONITOR)
+        if primary_monitor not in CHECKPOINT_MONITORS or primary_monitor != config.checkpoint_monitor:
+            raise ValueError("Unexpected five-grade checkpoint monitor.")
+        if use_best_val_ce and (
+            config.kd_teacher_run is None or metadata.get("secondary_checkpoint_monitor") != GRADE_CE_MONITOR
+        ):
+            raise ValueError("This run has no secondary validation CE checkpoint.")
+        monitor = GRADE_CE_MONITOR if use_best_val_ce else primary_monitor
+        if checkpoint.get("checkpoint_monitor", monitor) != monitor:
+            raise ValueError("The checkpoint selection metric differs from the requested metric.")
+        saved_key = f"best_{monitor}"
     elif config.model_name == "convnext_tiny":
         monitor, saved_key = ("val_loss", "best_val_loss")
-    if not math.isclose(float(selected.iloc[0][monitor]), checkpoint[saved_key], abs_tol=1e-10):
+    row = selected.iloc[0]
+    if not math.isclose(float(row[monitor]), checkpoint[saved_key], abs_tol=1e-10):
         raise ValueError("The checkpoint score differs from its recorded epoch.")
+    if use_best_val_ce and epoch != history.loc[history[GRADE_CE_MONITOR].idxmin(), "epoch"]:
+        raise ValueError("The secondary checkpoint is not the first epoch with minimum validation CE.")
+    if primary_monitor == F2_MONITOR:
+        threshold = checkpoint.get("binary_decision_threshold")
+        if (
+            metadata.get("min_specificity") != config.min_specificity
+            or not isinstance(threshold, (float, int))
+            or not 0 <= threshold <= MAX_BINARY_THRESHOLD
+            or threshold != checkpoint["metrics"].get(TUNED_THRESHOLD)
+            or threshold != row[TUNED_THRESHOLD]
+            or not config.min_specificity <= row["val_binary_tuned_specificity"] <= 1
+            or (not use_best_val_ce and epoch != history.loc[history[monitor].idxmax(), "epoch"])
+        ):
+            raise ValueError("The saved binary operating point differs from the selected validation epoch or constraint.")
     if five_class:
         for key, value in checkpoint["metrics"].items():
-            if not math.isclose(float(selected.iloc[0][key]), float(value), abs_tol=1e-10):
+            if value is None and pd.isna(row[key]):
+                continue
+            if value is None:
+                raise ValueError(f"The checkpoint's {key} differs from its recorded epoch.")
+            if not math.isclose(float(row[key]), float(value), abs_tol=1e-10):
                 raise ValueError(f"The checkpoint's {key} differs from its recorded epoch.")

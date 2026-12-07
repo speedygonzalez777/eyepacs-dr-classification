@@ -262,6 +262,84 @@ without ImageNet weights. Replace the suffix `_5class` with `_binary` to use
 the existing single-logit binary training and evaluation protocol.
 The selected weight identifier, preprocessing and roster are recorded in each run.
 
+### LENS-Net five-grade experiments
+
+LENS-Nano, LENS-Tiny and LENS-Base share a progressive stem, four residual stages
+and a five-logit classifier. The default head pools all four stages and learns
+two spatial attention maps in each of the first two stages.
+
+```powershell
+python scripts/train_transfer_learning.py --experiment lens_tiny_5class --preprocessed
+```
+
+The LENS presets train from scratch on `clean_dataset` with crop + CLAHE + resize
+to 512, AdamW, five epochs of warmup and cosine decay. The physical batch size
+is 8, accumulated to 32. Override it with a divisor of 32 using `--batch-size`.
+Use `--no-clahe` to select crop + resize. Early stopping starts after warmup and
+the minimum validation binary BCE selects the checkpoint, including during warmup.
+
+| Experiment | Setting |
+| --- | --- |
+| `lens_tiny_5class_dw7_gap` | Full-channel depthwise 7×7, final-stage GAP |
+| `lens_tiny_5class_mix_gap` | Mixed 3×3 and 7×7, final-stage GAP |
+| `lens_tiny_5class_nested_gap` | Mixed kernels, GAP from all four stages |
+| `lens_tiny_5class` | Mixed kernels, four-stage GAP and spatial attention |
+| `lens_tiny_5class_ordinal` | Default architecture with ordinal BCE (weight 0.1) |
+| `lens_tiny_5class_dr01` | Default architecture with balanced DR0/DR1 BCE (weight 0.1) |
+
+Use `--ordinal-loss-weight` and `--dr01-loss-weight` to control the objectives
+independently. The base presets use unweighted cross-entropy. The auxiliary
+objectives operate on the five logits and require no additional outputs.
+`lens_nano_5class` and `lens_base_5class` select the other model sizes.
+
+For the 120-epoch baseline with selection by validation F2, run
+`python scripts/train_transfer_learning.py --experiment lens_tiny_5class_f2 --preprocessed`.
+The F2 presets use native CUDA BF16, two physical batches of 16 per optimizer
+step, five warmup epochs and early-stopping patience 12. They fit a threshold
+on the full validation fold each epoch and maximize F2 at specificity of at
+least 0.90. A strictly higher F2 saves the checkpoint and its threshold.
+An improvement greater than 0.001 resets patience. The run reports performance
+at the fitted threshold and at 0.5. Saved-run evaluation applies the persisted
+threshold alongside 0.5.
+
+The `_f2` suffix also works for the Nano and Base presets and each LENS ablation
+above. Additional presets are `lens_tiny_5class_both_losses_f2` and
+`lens_tiny_5class_no_clahe_f2`. Use `--checkpoint-monitor bce` or
+`--checkpoint-monitor f2` to override selection in a five-grade run.
+Use `--min-specificity` to override the F2 constraint. Physical LENS batches
+are limited to 20 and must divide the effective batch size.
+The [first LENS-Tiny validation analysis](docs/classification/lens_tiny_f2_validation.md)
+compares its saved checkpoint with ConvNeXt checkpoints on the same fold.
+
+#### LENS-Tiny knowledge distillation
+
+`python scripts/train_transfer_learning.py --experiment lens_tiny_5class_kd_f2 --preprocessed`
+uses the F2 protocol above with a frozen ConvNeXt-Tiny teacher from run
+`20261204T175843Z-2f30a63e`, epoch 4. On the shared CLAHE validation inputs
+it reached F2 0.8017 at specificity ≥0.90 and DR0/DR1 ROC-AUC 0.8247.
+The teacher and student use the same
+augmented, ImageNet-normalized CLAHE inputs. The objective combines unweighted
+cross-entropy and temperature-3 KL (scaled by 9), each with weight 0.5.
+The DR0/DR1 and ordinal auxiliary weights are zero. Use `--batch-size 8` to
+accumulate across four physical batches while keeping 32 examples per update.
+
+The history and TensorBoard record `train_ce_loss`, `train_kd_loss`,
+`train_total_loss`, `val_5class_ce` and `val_binary_bce`. The F2-selected
+`best_model.pt` and the minimum-validation-CE `best_val_ce_model.pt`
+each contain the student's weights and the validation threshold from their
+own epoch. Saved-run evaluation defaults to the F2 checkpoint and accepts
+`--use-best-val-ce` for the CE checkpoint. Both load the student independently.
+
+`lens_tiny_5class_kd_ordinal_f2` adds the ordinal BCE with weight 0.1 to this
+objective and records its unweighted value separately as `train_ordinal_loss`.
+
+The DR0/DR1 analysis uses the logit difference for these two grades among cases
+labeled DR0 or DR1. Validation thresholds for minimum DR0 specificity of 90%
+and 95% are recorded with the selected checkpoint. Saved-run evaluation applies
+those thresholds and reports the realized test specificity and DR1 recall.
+Five-grade errors DR0→DR1 and DR1→DR0 use the five-way argmax, with each rate
+divided by the number of cases of its true grade.
+
 ### Reuse prepared 512-pixel images
 
 Build or verify both lossless PNG variants from the original EyePACS images.

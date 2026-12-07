@@ -1,6 +1,8 @@
 """Training parameters and the local PNG input profile."""
 from dataclasses import dataclass, replace
 
+from src.classification.checkpoint_selection import BCE_MONITOR
+
 
 @dataclass(frozen=True)
 class TrainingConfig:
@@ -27,9 +29,26 @@ class TrainingConfig:
     use_scheduler: bool = False
     min_delta_val_loss: float = 0.001
     split_learning_rates: bool = False
+    effective_batch_size: int | None = None
+    warmup_epochs: int = 0
+    lens_kernel_sizes: tuple[int, ...] = (3, 7)
+    lens_expansion_ratio: float = 3
+    lens_nested_fusion: bool = True
+    lens_spatial_attention: bool = True
+    lens_drop_path: float = 0.05
+    ordinal_loss_weight: float = 0.0
+    dr01_loss_weight: float = 0.0
+    checkpoint_monitor: str = BCE_MONITOR
+    min_delta_f2: float = 0.001
+    min_specificity: float = 0.90
+    require_bf16: bool = False
+    kd_teacher_run: str | None = None
+    kd_temperature: float = 3.0
+    kd_weight: float = 0.5
 
 
 PREPROCESSED_VARIANTS = ("crop_resize", "crop_clahe_resize")
+MAX_LENS_BATCH_SIZE = 20
 
 
 def with_preprocessed_input(config: TrainingConfig) -> TrainingConfig:

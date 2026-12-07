@@ -10,7 +10,10 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from src.eyepacs_paths import PROJECT_ROOT
+from src.classification.checkpoint_selection import F2_MONITOR
 from src.classification.evaluation import read_dataset, sha256_file, verify_checkpoint, verify_split
+from src.classification.grade_metrics import SPECIFICITIES
+from src.classification.lens_net import LENS_VARIANTS
 from src.eyepacs_paths import REFERENCE_SPLIT, REFERENCE_SPLIT_SHA256
 from src.classification.presets import (
     BASE_EXPERIMENTS,
@@ -105,33 +108,43 @@ def read_run_split(experiment, data, local_path, expected_hash):
     return verify_split(local_path if local_path.exists() else REFERENCE_SPLIT, expected_hash)
 
 
-def evaluate_saved_run(output_dir: Path, images_dir: Path = IMAGES_DIR) -> None:
-    if (output_dir / "test_results.csv").exists():
+def evaluate_saved_run(output_dir: Path, images_dir: Path = IMAGES_DIR, *, use_best_val_ce: bool = False) -> None:
+    result_filename = "test_results_best_val_ce.csv" if use_best_val_ce else "test_results.csv"
+    if (output_dir / result_filename).exists():
         raise FileExistsError(f"Test results already exist in {output_dir}.")
     metadata = json.loads((output_dir / "config.json").read_text(encoding="utf-8"))
     experiment = metadata.get("experiment")
     five_class = experiment in FIVE_CLASS_CONFIGS or experiment in LEGACY_SPLITS
     recovered = metadata.get("recovery")
+    if use_best_val_ce and not five_class:
+        raise ValueError("Validation CE selection is available for five-grade runs with this checkpoint.")
     if experiment not in (*BASE_EXPERIMENTS, *NAMED_CONFIGS, *FIVE_CLASS_CONFIGS, *LEGACY_SPLITS) and not recovered:
         raise ValueError("This run has no supported experiment configuration or recovery record.")
 
     training = dict(metadata["training"])
+    lens = training["model_name"] in LENS_VARIANTS
     if five_class:
-        from src.classification.train_convnext_tiny_5class import GRADES, create_grade_model, evaluate_grades
+        from src.classification.train_convnext_tiny_5class import GRADES, create_grade_model, evaluate_grades, grade_amp_dtype
 
         preset = NO_CLAHE_CONFIG if experiment in LEGACY_SPLITS else FIVE_CLASS_CONFIGS[experiment]
+        amp_modes = ("float32", "float16", "bfloat16") if lens else ("bfloat16",)
+        auxiliary = lens and (training.get("ordinal_loss_weight") or training.get("dr01_loss_weight"))
+        distilling = lens and training.get("kd_teacher_run") is not None
+        expected_loss = "GradeDistillationLoss" if distilling else "LENSGradeLoss" if auxiliary else "CrossEntropyLoss"
         if (
             tuple(metadata["classes"]) != GRADES
             or metadata["target"] != "level"
-            or metadata["loss"] != "CrossEntropyLoss"
-            or metadata["amp_dtype"] != "bfloat16"
+            or metadata["loss"] != expected_loss
+            or metadata["amp_dtype"] not in amp_modes
+            or (lens and metadata["pretrained_weights"] is not None)
             or metadata["binary_threshold"] != EVALUATION_THRESHOLD
             or any(training[key] != getattr(preset, key) for key in
                    ("model_name", "training_mode", "image_size"))
             or training["preprocessing"] not in PREPROCESSING_FUNCTIONS
         ):
             raise ValueError("Five-class architecture, loss or preprocessing does not match the run variant.")
-        training["backbone_last_stage_learning_rate"] = training.pop("backbone_learning_rate")
+        if not lens:
+            training["backbone_last_stage_learning_rate"] = training.pop("backbone_learning_rate")
     elif (
         metadata["loss"] != "BCEWithLogitsLoss"
         or metadata["evaluation"]["threshold"] != EVALUATION_THRESHOLD
@@ -166,19 +179,20 @@ def evaluate_saved_run(output_dir: Path, images_dir: Path = IMAGES_DIR) -> None:
     missing = set(labels_df.loc[labels_df["split"].eq("test"), "image"]) - available
     if missing:
         raise FileNotFoundError(f"{len(missing)} test images are missing from {images_dir}.")
-    checkpoint_path = output_dir / "best_model.pt"
+    checkpoint_path = output_dir / ("best_val_ce_model.pt" if use_best_val_ce else "best_model.pt")
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True, mmap=True)
-    history = pd.read_csv(output_dir / "history.csv")
-    verify_checkpoint(checkpoint, metadata, config, history, split_hash, five_class)
+    history = pd.read_csv(output_dir / "history.csv", float_precision="round_trip")
+    verify_checkpoint(checkpoint, metadata, config, history, split_hash, five_class, use_best_val_ce=use_best_val_ce)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if (five_class or config.model_name == "convnext_tiny") and (
+    if (config.require_bf16 or (not lens and (five_class or config.model_name == "convnext_tiny"))) and (
         device.type != "cuda" or not torch.cuda.is_bf16_supported(including_emulation=False)
     ):
         raise RuntimeError("The saved experiment requires native CUDA BF16.")
     torch.backends.cudnn.benchmark = device.type == "cuda"
     if five_class:
-        model = create_grade_model(pretrained=False, dropout=config.classifier_dropout, model_name=config.model_name)
+        model = create_grade_model(pretrained=False, dropout=config.classifier_dropout,
+                                   model_name=config.model_name, config=config)
     else:
         model = configure_training_mode(
             create_model(config.model_name, pretrained=False, dropout=config.classifier_dropout), config
@@ -208,8 +222,20 @@ def evaluate_saved_run(output_dir: Path, images_dir: Path = IMAGES_DIR) -> None:
         "run_id": metadata.get("run_id") or output_dir.name,
     }
     if five_class:
-        scores = evaluate_grades(model, loader, device, split="test")
-        if not all(np.isfinite(value) for value in scores.values()):
+        saved_amp = metadata["amp_dtype"]
+        amp_dtype = {"float32": None, "float16": torch.float16, "bfloat16": grade_amp_dtype(device)}[saved_amp]
+        validation = checkpoint["metrics"]
+        threshold_keys = {target: f"val_dr01_threshold_at_specificity_{target}" for target in SPECIFICITIES}
+        if not any(key in validation for key in threshold_keys.values()):
+            # Historical runs predate threshold storage. Replay validation when its inputs are available.
+            if set(labels_df.loc[labels_df["split"].eq("val"), "image"]) <= available:
+                val_loader = create_dataloader(labels_df, "val", config, images_dir, use_grade_labels=True)
+                validation = evaluate_grades(model, val_loader, device, amp_dtype=amp_dtype)
+        thresholds = {target: validation[key] for target, key in threshold_keys.items() if validation.get(key) is not None}
+        decision_threshold = checkpoint["binary_decision_threshold"] if config.checkpoint_monitor == F2_MONITOR else None
+        scores = evaluate_grades(model, loader, device, split="test", amp_dtype=amp_dtype,
+                                 validation_thresholds=thresholds, decision_threshold=decision_threshold)
+        if not all(value is None or np.isfinite(value) for value in scores.values()):
             raise FloatingPointError("Non-finite five-class test metrics.")
         print_metrics("Test binary", scores["test_binary_bce"], {
             key.removeprefix("test_binary_"): value
@@ -218,7 +244,11 @@ def evaluate_saved_run(output_dir: Path, images_dir: Path = IMAGES_DIR) -> None:
         print(f"Test five-class CE: {scores['test_5class_ce']:.4f} | "
               f"accuracy: {scores['test_5class_accuracy']:.4f} | "
               f"macro F1: {scores['test_5class_macro_f1']:.4f}", flush=True)
-        pd.DataFrame([{**info, **scores}]).to_csv(output_dir / "test_results.csv", index=False, mode="x")
+        if decision_threshold is not None:
+            print(f"Test at saved threshold {decision_threshold:.8f} | F2: {scores['test_binary_tuned_f2']:.4f} | "
+                  f"Recall: {scores['test_binary_tuned_recall']:.4f} | "
+                  f"Specificity: {scores['test_binary_tuned_specificity']:.4f}", flush=True)
+        pd.DataFrame([{**info, **scores}]).to_csv(output_dir / result_filename, index=False, mode="x")
     else:
         evaluate_checkpoint(model, loader, device, output_dir, metadata.get("run_id"),
                             checkpoint=checkpoint, result_info=info)

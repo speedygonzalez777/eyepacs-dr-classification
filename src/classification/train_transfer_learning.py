@@ -18,6 +18,7 @@ from torch.utils.tensorboard import SummaryWriter
 from torchvision import __version__ as torchvision_version
 
 from src.eyepacs_paths import DATASET_MANIFESTS, PROJECT_ROOT, REFERENCE_SPLIT, TRAIN_EVAL_MANIFEST
+from src.classification.checkpoint_selection import BCE_MONITOR, F2_MONITOR
 from src.classification.evaluation import read_dataset, sha256_file
 from src.data.splits import create_patient_level_split
 from src.classification.transfer_learning_model import (
@@ -25,7 +26,9 @@ from src.classification.transfer_learning_model import (
     set_efficientnet_b3_trainable_features,
 )
 from src.classification.architectures import IMAGENET_WEIGHTS, TIMM_MODELS
-from src.classification.training_config import PREPROCESSED_VARIANTS, TrainingConfig, optimizer_settings, with_preprocessed_input
+from src.classification.training_config import (
+    MAX_LENS_BATCH_SIZE, PREPROCESSED_VARIANTS, TrainingConfig, optimizer_settings, with_preprocessed_input,
+)
 from src.data.preprocessing import PREPROCESSING_FUNCTIONS
 from src.classification.presets import (
     EXPERIMENT_CONFIGS,
@@ -457,9 +460,10 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--experiment", choices=tuple(EXPERIMENT_CONFIGS), help="Train a named experiment.")
     mode.add_argument("--evaluate-test", type=Path, metavar="RUN_DIR", help="Test a selected experiment run.")
+    parser.add_argument("--use-best-val-ce", action="store_true", help="Evaluate a run's secondary validation CE checkpoint.")
     parser.add_argument("--dataset", choices=tuple(DATASET_MANIFESTS), help="Use a versioned image roster.")
     preprocessing = parser.add_mutually_exclusive_group()
-    preprocessing.add_argument("--no-clahe", action="store_true", help="Use crop_resize for a new ImageNet experiment.")
+    preprocessing.add_argument("--no-clahe", action="store_true", help="Use crop_resize for a named timm or LENS experiment.")
     preprocessing.add_argument("--preprocessing", choices=tuple(PREPROCESSING_FUNCTIONS))
     parser.add_argument("--random-init", action="store_true", help="Initialize a new ImageNet experiment without pretrained weights.")
     parser.add_argument("--preprocessed", action="store_true", help="Read preprocessed 512-pixel PNGs.")
@@ -471,19 +475,26 @@ def main() -> None:
     parser.add_argument("--dropout", dest="classifier_dropout", type=float)
     parser.add_argument("--early-stopping-patience", type=int)
     parser.add_argument("--early-stopping-min-delta", type=float)
+    parser.add_argument("--checkpoint-monitor", choices=("bce", "f2"), help="Select the five-grade checkpoint metric.")
+    parser.add_argument("--min-specificity", type=float, help="Minimum validation specificity for F2 selection.")
+    parser.add_argument("--ordinal-loss-weight", type=float, help="Override the LENS ordinal BCE weight.")
+    parser.add_argument("--dr01-loss-weight", type=float, help="Override the LENS balanced DR0/DR1 BCE weight.")
     parser.add_argument("--run-id", help="Assign a unique ID to a named experiment.")
     parser.add_argument("--dry-run", action="store_true", help="Print the resolved settings without training.")
     args = parser.parse_args()
     positive = ("batch_size", "num_epochs", "backbone_lr", "classifier_learning_rate", "early_stopping_patience")
-    nonnegative = ("weight_decay", "classifier_dropout", "early_stopping_min_delta")
+    lens_only = ("ordinal_loss_weight", "dr01_loss_weight")
+    nonnegative = ("weight_decay", "classifier_dropout", "early_stopping_min_delta", "min_specificity", *lens_only)
     overrides = {name: getattr(args, name) for name in (*positive, *nonnegative) if getattr(args, name) is not None}
 
     if args.evaluate_test is not None:
         if (overrides or args.preprocessed or args.dataset or args.no_clahe or args.preprocessing
-                or args.random_init or args.run_id or args.dry_run):
+                or args.random_init or args.run_id or args.dry_run or args.checkpoint_monitor):
             parser.error("--evaluate-test uses the settings recorded by the run")
-        evaluate_saved_run(args.evaluate_test)
+        evaluate_saved_run(args.evaluate_test, use_best_val_ce=args.use_best_val_ce)
         return
+    if args.use_best_val_ce:
+        parser.error("--use-best-val-ce requires --evaluate-test")
 
     if (args.dataset or args.run_id) and not args.experiment:
         parser.error("--dataset and --run-id require --experiment")
@@ -499,8 +510,18 @@ def main() -> None:
     config = EXPERIMENT_CONFIGS[args.experiment] if args.experiment else DEFAULT_CONFIG
     five_class = args.experiment in FIVE_CLASS_CONFIGS
     timm = config.model_name in TIMM_MODELS
-    if (args.no_clahe or args.random_init) and not timm:
-        parser.error("--no-clahe and --random-init require a new ImageNet experiment")
+    lens = config.training_mode == "from_scratch"
+    if not lens and any(name in overrides for name in lens_only):
+        parser.error("Auxiliary loss weights require a LENS experiment")
+    if not five_class and (args.checkpoint_monitor or args.min_specificity is not None):
+        parser.error("--checkpoint-monitor and --min-specificity require a named five-grade experiment")
+    if args.checkpoint_monitor:
+        overrides["checkpoint_monitor"] = F2_MONITOR if args.checkpoint_monitor == "f2" else BCE_MONITOR
+    uses_f2 = overrides.get("checkpoint_monitor", config.checkpoint_monitor) == F2_MONITOR
+    if args.min_specificity is not None and (not uses_f2 or args.min_specificity > 1):
+        parser.error("--min-specificity requires F2 selection and a value in [0, 1]")
+    if (args.no_clahe or args.random_init) and not (timm or lens):
+        parser.error("--no-clahe and --random-init require a named timm or LENS experiment")
     if args.preprocessing or args.no_clahe:
         overrides["preprocessing"] = args.preprocessing or "crop_resize"
     if args.preprocessed and (overrides.get("preprocessing", config.preprocessing) not in PREPROCESSED_VARIANTS
@@ -510,7 +531,7 @@ def main() -> None:
     min_delta = overrides.pop("early_stopping_min_delta", None)
     if min_delta is not None:
         field = "min_delta_val_loss" if five_class or config.model_name == "convnext_tiny" else "min_delta_roc_auc"
-        overrides[field] = min_delta
+        overrides["min_delta_f2" if uses_f2 else field] = min_delta
 
     backbone_lr = overrides.pop("backbone_lr", None)
     grouped = timm or config.model_name in {"convnext_tiny", "efficientnet_b3"} or config.training_mode == "convnext_partial_finetune"
@@ -522,8 +543,17 @@ def main() -> None:
     if args.preprocessed:
         config = with_preprocessed_input(config)
     config = replace(config, **overrides)
-    dataset = args.dataset or ("clean_dataset" if timm else "original" if five_class else None)
-    pretrained = not args.random_init
+    if lens and config.batch_size > MAX_LENS_BATCH_SIZE:
+        parser.error(f"LENS physical batch size cannot exceed {MAX_LENS_BATCH_SIZE}")
+    if config.effective_batch_size and config.effective_batch_size % config.batch_size:
+        parser.error(f"--batch-size must divide the effective batch size ({config.effective_batch_size})")
+    dataset = args.dataset or ("clean_dataset" if timm or lens else "original" if five_class else None)
+    if config.kd_teacher_run is not None and (
+        dataset != "clean_dataset" or config.preprocessing != "crop_clahe_resize" or not uses_f2
+        or config.dr01_loss_weight
+    ):
+        parser.error("The LENS KD preset requires clean_dataset, crop_clahe_resize, F2 selection and disabled DR0/DR1 loss")
+    pretrained = not (args.random_init or lens)
     if args.dry_run:
         print(json.dumps({"experiment": args.experiment, "dataset": dataset, "five_class": five_class,
                           "pretrained": pretrained, "training": asdict(config)}, indent=2))

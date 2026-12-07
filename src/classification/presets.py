@@ -1,5 +1,9 @@
 """Named transfer-learning experiment presets."""
+from dataclasses import replace
+
 from src.classification.architectures import TIMM_MODELS
+from src.classification.checkpoint_selection import F2_MONITOR
+from src.classification.lens_net import LENS_VARIANTS
 # Preserve the historical imports used by scripts and saved-run tooling.
 from src.classification.training_config import TrainingConfig, with_preprocessed_input
 from src.eyepacs_paths import CLASSIFICATION_RESULTS, DATASET_ROOT
@@ -80,10 +84,48 @@ IMAGENET_CONFIGS = {
     )
     for name in TIMM_MODELS
 }
+LENS_TINY_CONFIG = TrainingConfig(
+    model_name="lens_tiny", training_mode="from_scratch", batch_size=8, effective_batch_size=32,
+    num_epochs=60, learning_rate=3e-4, weight_decay=1e-4, classifier_dropout=0.2,
+    early_stopping_patience=8, min_delta_val_loss=0.0, use_scheduler=True, warmup_epochs=5, dataloader_seed=42,
+)
+LENS_CONFIGS = {
+    **{f"{name}_5class": replace(LENS_TINY_CONFIG, model_name=name) for name in LENS_VARIANTS},
+    "lens_tiny_5class_dw7_gap": replace(
+        LENS_TINY_CONFIG, lens_kernel_sizes=(7,), lens_nested_fusion=False, lens_spatial_attention=False,
+    ),
+    "lens_tiny_5class_mix_gap": replace(
+        LENS_TINY_CONFIG, lens_nested_fusion=False, lens_spatial_attention=False,
+    ),
+    "lens_tiny_5class_nested_gap": replace(LENS_TINY_CONFIG, lens_spatial_attention=False),
+    "lens_tiny_5class_ordinal": replace(LENS_TINY_CONFIG, ordinal_loss_weight=0.1),
+    "lens_tiny_5class_dr01": replace(LENS_TINY_CONFIG, dr01_loss_weight=0.1),
+}
+LENS_F2_CONFIGS = {
+    f"{name}_f2": replace(
+        config, num_epochs=120, batch_size=16, early_stopping_patience=12,
+        checkpoint_monitor=F2_MONITOR, min_delta_f2=0.001, min_specificity=0.90, require_bf16=True,
+    )
+    for name, config in LENS_CONFIGS.items()
+}
+LENS_F2_CONFIGS.update(
+    lens_tiny_5class_both_losses_f2=replace(
+        LENS_F2_CONFIGS["lens_tiny_5class_f2"], ordinal_loss_weight=0.1, dr01_loss_weight=0.1,
+    ),
+    lens_tiny_5class_no_clahe_f2=replace(LENS_F2_CONFIGS["lens_tiny_5class_f2"], preprocessing="crop_resize"),
+)
+LENS_TINY_KD_F2_CONFIG = replace(
+    LENS_F2_CONFIGS["lens_tiny_5class_f2"],
+    kd_teacher_run="results/classification/transfer_learning/convnext_tiny/convnext_tiny_5class/20261204T175843Z-2f30a63e",
+)
 FIVE_CLASS_CONFIGS = {
     **{f"{name}_5class": config for name, config in IMAGENET_CONFIGS.items()},
     "convnext_tiny_5class": TINY_CONFIG,
     "convnext_tiny_5class_no_clahe": NO_CLAHE_CONFIG,
+    **LENS_CONFIGS,
+    **LENS_F2_CONFIGS,
+    "lens_tiny_5class_kd_f2": LENS_TINY_KD_F2_CONFIG,
+    "lens_tiny_5class_kd_ordinal_f2": replace(LENS_TINY_KD_F2_CONFIG, ordinal_loss_weight=0.1),
 }
 NAMED_CONFIGS = {
     **{f"{name}_binary": config for name, config in IMAGENET_CONFIGS.items()},

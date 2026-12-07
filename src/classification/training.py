@@ -10,6 +10,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from src.classification.dataset import EyePACSDataset
+from src.classification.distillation import GradeDistillationLoss
 from src.eyepacs_paths import PREPROCESSED_ROOT
 from src.classification.numerical_checks import BatchChecks
 from src.classification.architectures import TIMM_MODELS, create_model
@@ -287,9 +288,16 @@ def train_one_epoch(
     diagnostic_log: Path | None = None,
     epoch: int | None = None,
     amp_dtype: torch.dtype | None = None,
-) -> float:
+    accumulation_steps: int = 1,
+) -> float | dict[str, float]:
     total_loss = 0.0
     total_samples = 0
+    group_samples = 0
+    nominal_batch = train_loader.batch_size * accumulation_steps if accumulation_steps > 1 else None
+    distilling = isinstance(criterion, GradeDistillationLoss)
+    component_sums = (
+        torch.zeros(len(criterion.component_names), device=device, dtype=torch.float64) if distilling else None
+    )
 
     progress_bar = tqdm(train_loader, desc="Training", leave=False)
 
@@ -306,9 +314,13 @@ def train_one_epoch(
             checks.tensor("input.images", images, per_image=True)
             checks.tensor("input.labels", labels, per_image=True)
 
-        optimizer.zero_grad(set_to_none=True)
+        if (batch_index - 1) % accumulation_steps == 0:
+            optimizer.zero_grad(set_to_none=True)
 
         with torch.amp.autocast(device_type=device.type, enabled=device.type == "cuda", dtype=amp_dtype):
+            # Release the teacher's transient activations before building the student graph.
+            if distilling:
+                soft_targets = criterion.teacher_logits(images)
             logits = model(images).squeeze(1)
             if checks:
                 checks.batch_norm(model)
@@ -316,27 +328,43 @@ def train_one_epoch(
             if isinstance(criterion, nn.CrossEntropyLoss):
                 # Keep the CE log-softmax in FP32 even when the head returns BF16.
                 logits = logits.float()
-            loss = criterion(logits, labels)
+            if distilling:
+                loss, *components = criterion(logits, labels, soft_targets)
+                component_sums.add_(torch.stack([value.detach() for value in components]), alpha=images.size(0))
+            else:
+                loss = criterion(logits, labels)
             if checks:
                 checks.tensor("forward.loss", loss)
 
-        scaler.scale(loss).backward()
-        if checks:
-            scaler.unscale_(optimizer)
-            # GradScaler skips the step and lowers the scale on a backward overflow.
-            checks.state("backward.gradients", ((k, p.grad) for k, p in model.named_parameters()),
-                         fatal=not scaler.is_enabled(), scale=scaler.get_scale())
-        scaler.step(optimizer)
-        scaler.update()
-        if checks:
-            checks.state("optimizer.parameters", model.named_parameters())
-
         batch_size = images.size(0)
+        group_samples += batch_size
+        scaler.scale(loss * (batch_size / nominal_batch) if nominal_batch else loss).backward()
+        if batch_index % accumulation_steps == 0 or batch_index == len(train_loader):
+            if checks:
+                scaler.unscale_(optimizer)
+            if nominal_batch and group_samples != nominal_batch:
+                for param in model.parameters():
+                    if param.grad is not None:
+                        param.grad.mul_(nominal_batch / group_samples)
+            if checks:
+                # GradScaler skips the step and lowers the scale on a backward overflow.
+                checks.state("backward.gradients", ((k, p.grad) for k, p in model.named_parameters()),
+                             fatal=not scaler.is_enabled(), scale=scaler.get_scale())
+            scaler.step(optimizer)
+            scaler.update()
+            if checks:
+                checks.state("optimizer.parameters", model.named_parameters())
+            group_samples = 0
+
         total_loss += loss.item() * batch_size
         total_samples += batch_size
         progress_bar.set_postfix(train_loss=f"{total_loss / total_samples:.4f}")
 
-    return total_loss / total_samples
+    mean_loss = total_loss / total_samples
+    if distilling:
+        means = (component_sums / total_samples).tolist()
+        return {**dict(zip(criterion.component_names, means, strict=True)), "train_total_loss": mean_loss}
+    return mean_loss
 
 
 def evaluate(
