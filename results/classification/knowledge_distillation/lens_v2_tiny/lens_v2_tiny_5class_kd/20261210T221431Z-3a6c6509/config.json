@@ -1,0 +1,196 @@
+{
+  "experiment": "lens_v2_tiny_5class_kd",
+  "run_id": "20261210T221431Z-3a6c6509",
+  "training": {
+    "model_name": "lens_v2_tiny",
+    "training_mode": "from_scratch",
+    "preprocessing": "crop_clahe_resize",
+    "image_size": 512,
+    "batch_size": 16,
+    "num_epochs": 120,
+    "learning_rate": 0.0003,
+    "classifier_learning_rate": 0.0001,
+    "backbone_last_stage_learning_rate": 1e-05,
+    "weight_decay": 0.0001,
+    "classifier_dropout": 0.2,
+    "early_stopping_patience": 12,
+    "random_seed": 42,
+    "num_workers": 3,
+    "pin_memory": true,
+    "preprocessed": true,
+    "prefetch_factor": 1,
+    "persistent_workers": false,
+    "dataloader_seed": 42,
+    "use_scheduler": true,
+    "min_delta_val_loss": 0.001,
+    "split_learning_rates": false,
+    "effective_batch_size": 32,
+    "warmup_epochs": 10,
+    "lens_kernel_sizes": [
+      3,
+      7
+    ],
+    "lens_expansion_ratio": 3,
+    "lens_nested_fusion": true,
+    "lens_spatial_attention": true,
+    "lens_drop_path": 0.05,
+    "ordinal_loss_weight": 0.0,
+    "dr01_loss_weight": 0.0,
+    "checkpoint_monitor": "val_5class_macro_f1",
+    "min_delta_f2": 0.001,
+    "min_specificity": 0.9,
+    "require_bf16": true,
+    "kd_teacher_run": "results/classification/transfer_learning/convnext_tiny/convnext_tiny_5class/20261204T175843Z-2f30a63e",
+    "kd_temperature": 3.0,
+    "kd_weight": 0.5,
+    "lens_detail_size": null,
+    "local_loss_weight": 0.0,
+    "specialist_pos_weight": null,
+    "specialist_max_metric_drop": 0.01
+  },
+  "classes": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "target": "level",
+  "pretrained_weights": null,
+  "optimizer": "AdamW",
+  "optimizer_param_groups": {
+    "all": {
+      "learning_rate": 0.0003,
+      "weight_decay": 0.0001
+    }
+  },
+  "loss": "GradeDistillationLoss",
+  "scheduler": "warmup_cosine",
+  "amp_dtype": "bfloat16",
+  "cudnn_benchmark": false,
+  "checkpoint_monitor": "val_5class_macro_f1",
+  "early_stopping_monitor": "val_5class_macro_f1",
+  "min_delta_binary_bce": 0.001,
+  "binary_threshold": 0.5,
+  "data": {
+    "dataset": "clean_dataset",
+    "images_dir": "F:\\ZPB\\eyepacs-dr-classification\\dataset\\original\\train",
+    "split_manifest": "manifest.csv",
+    "source_split": "manifests/clean_dataset/manifest.csv",
+    "split_sha256": "eb1cff9611774ce6e66e8343d545b34fc2c17f93656bb10dad28b39aafb2e1ad",
+    "augmentation_splits": [
+      "train"
+    ]
+  },
+  "min_specificity": 0.9,
+  "architecture": {
+    "widths": [
+      64,
+      128,
+      288,
+      512
+    ],
+    "depths": [
+      2,
+      3,
+      8,
+      4
+    ],
+    "expansions": [
+      2,
+      2,
+      3,
+      3
+    ],
+    "depthwise_kernels": [
+      3,
+      5,
+      5
+    ],
+    "depthwise_dilations": [
+      1,
+      1,
+      2
+    ],
+    "stem_residual": true,
+    "se_stages": [
+      2,
+      3,
+      4
+    ],
+    "fusion": "adaptive_top_down",
+    "fusion_channels": 96
+  },
+  "min_delta_macro_f1": 0.001,
+  "secondary_checkpoint_monitor": "val_5class_ce",
+  "macro_checkpoint_monitor": "val_5class_macro_f1",
+  "tuned_f2_checkpoint_monitor": "val_binary_tuned_f2",
+  "distillation_teacher": {
+    "run_id": "20261204T175843Z-2f30a63e",
+    "model_name": "convnext_tiny",
+    "epoch": 4,
+    "preprocessing": "crop_clahe_resize",
+    "checkpoint_sha256": "51f865a5d5e05df10edb6cfbe454cd7469be6e32ef907dd3ac55779e876e1eb3"
+  },
+  "snapshot_epochs": [
+    20,
+    40,
+    60
+  ],
+  "method": {
+    "category": "knowledge_distillation",
+    "initialization": "random",
+    "techniques": [
+      "random",
+      "knowledge_distillation"
+    ]
+  },
+  "resume_training": {
+    "model_name": "lens_v2_tiny",
+    "training_mode": "from_scratch",
+    "preprocessing": "crop_clahe_resize",
+    "image_size": 512,
+    "batch_size": 16,
+    "num_epochs": 120,
+    "learning_rate": 0.0003,
+    "classifier_learning_rate": 0.0001,
+    "backbone_last_stage_learning_rate": 1e-05,
+    "weight_decay": 0.0001,
+    "classifier_dropout": 0.2,
+    "early_stopping_patience": 12,
+    "min_delta_roc_auc": 0.001,
+    "random_seed": 42,
+    "num_workers": 3,
+    "pin_memory": true,
+    "preprocessed": true,
+    "prefetch_factor": 1,
+    "persistent_workers": false,
+    "dataloader_seed": 42,
+    "use_scheduler": true,
+    "min_delta_val_loss": 0.001,
+    "split_learning_rates": false,
+    "effective_batch_size": 32,
+    "warmup_epochs": 10,
+    "lens_kernel_sizes": [
+      3,
+      7
+    ],
+    "lens_expansion_ratio": 3,
+    "lens_nested_fusion": true,
+    "lens_spatial_attention": true,
+    "lens_drop_path": 0.05,
+    "ordinal_loss_weight": 0.0,
+    "dr01_loss_weight": 0.0,
+    "checkpoint_monitor": "val_5class_macro_f1",
+    "min_delta_f2": 0.001,
+    "min_specificity": 0.9,
+    "require_bf16": true,
+    "kd_teacher_run": "results/classification/transfer_learning/convnext_tiny/convnext_tiny_5class/20261204T175843Z-2f30a63e",
+    "kd_temperature": 3.0,
+    "kd_weight": 0.5,
+    "lens_detail_size": null,
+    "local_loss_weight": 0.0,
+    "specialist_pos_weight": null,
+    "specialist_max_metric_drop": 0.01
+  }
+}
