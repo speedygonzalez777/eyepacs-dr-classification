@@ -1,0 +1,567 @@
+{
+  "verified_checkpoints": [
+    {
+      "path": "results/classification/from_scratch/lens_detail_dr01/lens_detail_dr01/20261207T190548Z-59ce958a/best_f1_model.pt",
+      "kind": "binary detail",
+      "epoch": 47,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_detail_dr01/lens_detail_dr01/20261207T190548Z-59ce958a/best_model.pt",
+      "kind": "binary detail",
+      "epoch": 47,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_detail_dr01/lens_detail_dr01/20261207T190548Z-59ce958a/best_pr_auc_model.pt",
+      "kind": "binary detail",
+      "epoch": 44,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_detail_dr01/lens_detail_dr01/20261207T190548Z-59ce958a/best_tuned_f2_model.pt",
+      "kind": "binary detail",
+      "epoch": 48,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_detail_dr01/lens_detail_dr01/20261207T190548Z-59ce958a/best_val_bce_model.pt",
+      "kind": "binary detail",
+      "epoch": 40,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/best_f1_model.pt",
+      "kind": "binary detail",
+      "epoch": 16,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/best_model.pt",
+      "kind": "binary detail",
+      "epoch": 10,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/best_pr_auc_model.pt",
+      "kind": "binary detail",
+      "epoch": 17,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/best_tuned_f2_model.pt",
+      "kind": "binary detail",
+      "epoch": 8,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/best_val_bce_model.pt",
+      "kind": "binary detail",
+      "epoch": 14,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/finetune_best_f1_model.pt",
+      "kind": "binary detail",
+      "epoch": 16,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/finetune_best_model.pt",
+      "kind": "binary detail",
+      "epoch": 10,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/finetune_best_pr_auc_model.pt",
+      "kind": "binary detail",
+      "epoch": 17,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/finetune_best_tuned_f2_model.pt",
+      "kind": "binary detail",
+      "epoch": 8,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/finetune_best_val_bce_model.pt",
+      "kind": "binary detail",
+      "epoch": 14,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/head_best_f1_model.pt",
+      "kind": "binary detail",
+      "epoch": 2,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/head_best_model.pt",
+      "kind": "binary detail",
+      "epoch": 2,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/head_best_pr_auc_model.pt",
+      "kind": "binary detail",
+      "epoch": 4,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/head_best_tuned_f2_model.pt",
+      "kind": "binary detail",
+      "epoch": 4,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune/lens_detail_dr01_finetune/20261207T215446Z-3aca4c49/head_best_val_bce_model.pt",
+      "kind": "binary detail",
+      "epoch": 3,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune_1024/lens_detail_dr01_finetune_1024/20261208T013049Z-1acb62e1/best_f1_model.pt",
+      "kind": "binary detail",
+      "epoch": 17,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune_1024/lens_detail_dr01_finetune_1024/20261208T013049Z-1acb62e1/best_model.pt",
+      "kind": "binary detail",
+      "epoch": 9,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune_1024/lens_detail_dr01_finetune_1024/20261208T013049Z-1acb62e1/best_pr_auc_model.pt",
+      "kind": "binary detail",
+      "epoch": 15,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune_1024/lens_detail_dr01_finetune_1024/20261208T013049Z-1acb62e1/best_tuned_f2_model.pt",
+      "kind": "binary detail",
+      "epoch": 12,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune_1024/lens_detail_dr01_finetune_1024/20261208T013049Z-1acb62e1/best_val_bce_model.pt",
+      "kind": "binary detail",
+      "epoch": 6,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/fine_tuning/lens_detail_dr01_finetune_1024/lens_detail_dr01_finetune_1024/20261208T013049Z-1acb62e1/initial_model.pt",
+      "kind": "binary detail",
+      "epoch": 0,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/best_hierarchy_dr1_f1_model.pt",
+      "kind": "multitask detail",
+      "epoch": 10,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/best_hierarchy_macro_f1_model.pt",
+      "kind": "multitask detail",
+      "epoch": 10,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/best_model.pt",
+      "kind": "multitask detail",
+      "epoch": 3,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/best_pr_auc_model.pt",
+      "kind": "multitask detail",
+      "epoch": 2,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/best_tuned_f2_model.pt",
+      "kind": "multitask detail",
+      "epoch": 1,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_01.pt",
+      "kind": "multitask detail",
+      "epoch": 1,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_02.pt",
+      "kind": "multitask detail",
+      "epoch": 2,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_03.pt",
+      "kind": "multitask detail",
+      "epoch": 3,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_04.pt",
+      "kind": "multitask detail",
+      "epoch": 4,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_05.pt",
+      "kind": "multitask detail",
+      "epoch": 5,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_06.pt",
+      "kind": "multitask detail",
+      "epoch": 6,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_07.pt",
+      "kind": "multitask detail",
+      "epoch": 7,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_08.pt",
+      "kind": "multitask detail",
+      "epoch": 8,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_09.pt",
+      "kind": "multitask detail",
+      "epoch": 9,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_10.pt",
+      "kind": "multitask detail",
+      "epoch": 10,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_detail_dr01_multitask_1024/lens_detail_dr01_multitask_1024/20261208T192808Z-e5b4b689/epochs/epoch_11.pt",
+      "kind": "multitask detail",
+      "epoch": 11,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_dual_tiny/lens_dual_tiny_5class_f2/dual-20261207T021419Z-baseline/best_macro_f1_model.pt",
+      "kind": "five-grade",
+      "epoch": 56,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_dual_tiny/lens_dual_tiny_5class_f2/dual-20261207T021419Z-baseline/best_model.pt",
+      "kind": "five-grade",
+      "epoch": 59,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_dual_tiny/lens_dual_tiny_5class_f2/dual-20261207T021419Z-baseline/best_val_ce_model.pt",
+      "kind": "five-grade",
+      "epoch": 48,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_dual_tiny_dr01/lens_dual_tiny_dr01_specialist/20261207T181159Z-1407aad5/best_dr01_bce_model.pt",
+      "kind": "five-grade",
+      "epoch": 1,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_dual_tiny_dr01/lens_dual_tiny_dr01_specialist/20261207T181159Z-1407aad5/best_macro_f1_model.pt",
+      "kind": "five-grade",
+      "epoch": 3,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_dual_tiny_dr01/lens_dual_tiny_dr01_specialist/20261207T181159Z-1407aad5/best_model.pt",
+      "kind": "five-grade",
+      "epoch": 6,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_dual_tiny_dr01/lens_dual_tiny_dr01_specialist/20261207T181159Z-1407aad5/best_tuned_f2_model.pt",
+      "kind": "five-grade",
+      "epoch": 6,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_tiny/lens_tiny_5class/20261205T133403Z-c9b2e9f4/best_model.pt",
+      "kind": "five-grade",
+      "epoch": 54,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_tiny/lens_tiny_5class_dr01_f2/20261206T011402Z-9fe42c69/best_model.pt",
+      "kind": "five-grade",
+      "epoch": 56,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_tiny/lens_tiny_5class_f2/20261205T174012Z-8c8c7ede/best_model.pt",
+      "kind": "five-grade",
+      "epoch": 77,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/knowledge_distillation/lens_tiny/lens_tiny_5class_kd_f2/20261206T162657Z-519f1bca/best_model.pt",
+      "kind": "five-grade",
+      "epoch": 64,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/knowledge_distillation/lens_tiny/lens_tiny_5class_kd_f2/20261206T162657Z-519f1bca/best_val_ce_model.pt",
+      "kind": "five-grade",
+      "epoch": 72,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/knowledge_distillation/lens_tiny/lens_tiny_5class_kd_ordinal_f2/20261206T212119Z-b1ae2675/best_model.pt",
+      "kind": "five-grade",
+      "epoch": 77,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/knowledge_distillation/lens_tiny/lens_tiny_5class_kd_ordinal_f2/20261206T212119Z-b1ae2675/best_val_ce_model.pt",
+      "kind": "five-grade",
+      "epoch": 78,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/best_macro_f1_model.pt",
+      "kind": "five-grade",
+      "epoch": 59,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/best_model.pt",
+      "kind": "five-grade",
+      "epoch": 59,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/best_tuned_f2_model.pt",
+      "kind": "five-grade",
+      "epoch": 62,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/best_val_ce_model.pt",
+      "kind": "five-grade",
+      "epoch": 47,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/last_checkpoint.pt",
+      "kind": "five-grade",
+      "epoch": 71,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/segments/original/best_macro_f1_model.pt",
+      "kind": "five-grade",
+      "epoch": 42,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/segments/original/best_model.pt",
+      "kind": "five-grade",
+      "epoch": 42,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/segments/original/best_tuned_f2_model.pt",
+      "kind": "five-grade",
+      "epoch": 44,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/segments/original/best_val_ce_model.pt",
+      "kind": "five-grade",
+      "epoch": 42,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/segments/original/last_checkpoint.pt",
+      "kind": "five-grade",
+      "epoch": 44,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v2_tiny/lens_v2_tiny_5class/20261209T154709Z-57fbf6d5/best_macro_f1_model.pt",
+      "kind": "five-grade",
+      "epoch": 60,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v2_tiny/lens_v2_tiny_5class/20261209T154709Z-57fbf6d5/best_model.pt",
+      "kind": "five-grade",
+      "epoch": 60,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v2_tiny/lens_v2_tiny_5class/20261209T154709Z-57fbf6d5/best_tuned_f2_model.pt",
+      "kind": "five-grade",
+      "epoch": 51,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v2_tiny/lens_v2_tiny_5class/20261209T154709Z-57fbf6d5/best_val_ce_model.pt",
+      "kind": "five-grade",
+      "epoch": 39,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/from_scratch/lens_v2_tiny/lens_v2_tiny_5class/20261209T154709Z-57fbf6d5/last_checkpoint.pt",
+      "kind": "five-grade",
+      "epoch": 72,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/transfer_learning/dinov3_vits16/vits16_crop_clahe_resize/legacy/best_model.pt",
+      "kind": "frozen DINOv3 linear head",
+      "epoch": 98,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_dual_tiny_dr01/fusion/1796683761013/lens_dual_tiny_dr01_fusion.pt",
+      "kind": "archival fusion branches and soft score",
+      "epoch": null,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_dual_tiny_dr01/hierarchy_768/1796686258383/lens_dual_tiny_dr01_hierarchy.pt",
+      "kind": "routed bundle",
+      "epoch": null,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_dual_tiny_dr01/hierarchy_1024/1796721614531/lens_dual_tiny_dr01_hierarchy_1024.pt",
+      "kind": "routed bundle",
+      "epoch": null,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_hem/oof_3fold/legacy/fold_01/detail/state.pt",
+      "kind": "OOF detail, last and best state",
+      "epoch": 12,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_hem/oof_3fold/legacy/fold_01/global/state.pt",
+      "kind": "OOF global, last and best state",
+      "epoch": 12,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_hem/oof_3fold/legacy/fold_02/detail/state.pt",
+      "kind": "OOF detail, last and best state",
+      "epoch": 12,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_hem/oof_3fold/legacy/fold_02/global/state.pt",
+      "kind": "OOF global, last and best state",
+      "epoch": 12,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_hem/oof_3fold/legacy/fold_03/detail/state.pt",
+      "kind": "OOF detail, last and best state",
+      "epoch": 12,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/hierarchy/lens_hem/oof_3fold/legacy/fold_03/global/state.pt",
+      "kind": "OOF global, last and best state",
+      "epoch": 12,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/transfer_learning/convnext_base/convnext_base_crop_clahe_resize/legacy/best_model.pt",
+      "kind": "legacy ImageNet binary",
+      "epoch": 4,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/transfer_learning/convnext_large/convnext_large_crop_clahe_resize_lr5e-5_wd0.01_dropout0.3/legacy/best_model.pt",
+      "kind": "legacy ImageNet binary",
+      "epoch": 4,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/transfer_learning/convnext_large/convnext_large_partial_crop_clahe_resize/legacy/best_model.pt",
+      "kind": "legacy ImageNet binary",
+      "epoch": 17,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/transfer_learning/convnext_large/crop_clahe_resize/legacy/best_model.pt",
+      "kind": "legacy ImageNet binary",
+      "epoch": 11,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/transfer_learning/convnext_large/crop_greenben_resize/legacy/best_model.pt",
+      "kind": "legacy ImageNet binary",
+      "epoch": 4,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/transfer_learning/convnext_large/crop_resize/legacy/best_model.pt",
+      "kind": "legacy ImageNet binary",
+      "epoch": 7,
+      "strict_and_finite": true
+    },
+    {
+      "path": "results/classification/transfer_learning/swin_v2_tiny/swin_v2_tiny_crop_clahe_resize/legacy/best_model.pt",
+      "kind": "legacy ImageNet binary",
+      "epoch": 22,
+      "strict_and_finite": true
+    }
+  ],
+  "resume_states": {
+    "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/last_checkpoint.pt": {
+      "epoch": 71,
+      "scheduler_last_epoch": 71,
+      "next_lr": 0.00012442167110510643,
+      "adamw_steps": 47215,
+      "stale_epochs": 12,
+      "loader_rng": true,
+      "completed": true
+    },
+    "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/segments/original/last_checkpoint.pt": {
+      "epoch": 44,
+      "scheduler_last_epoch": 44,
+      "next_lr": 0.00023466648283001536,
+      "adamw_steps": 29260,
+      "stale_epochs": 2,
+      "loader_rng": false,
+      "completed": false
+    },
+    "results/classification/from_scratch/lens_v2_tiny/lens_v2_tiny_5class/20261209T154709Z-57fbf6d5/last_checkpoint.pt": {
+      "epoch": 72,
+      "scheduler_last_epoch": 72,
+      "next_lr": 0.00012021143000313818,
+      "adamw_steps": 47880,
+      "stale_epochs": 12,
+      "loader_rng": false,
+      "completed": true
+    }
+  },
+  "cli_completed_without_training": [
+    "results/classification/from_scratch/lens_v1_capacity_matched/lens_v1_capacity_matched_5class/20261209T203341Z-e072ec24/last_checkpoint.pt",
+    "results/classification/from_scratch/lens_v2_tiny/lens_v2_tiny_5class/20261209T154709Z-57fbf6d5/last_checkpoint.pt"
+  ],
+  "selected_multitask_hierarchy_inference": true,
+  "inference_device": "cuda"
+}

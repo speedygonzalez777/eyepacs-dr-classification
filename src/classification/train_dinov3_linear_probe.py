@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -17,15 +19,15 @@ from sklearn.metrics import (
 from torch import nn
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
-from tqdm import tqdm
 
 from src.classification.dinov3_linear_probe_model import DINOv3LinearProbe, MODEL_NAME
+from src.classification.grade_resume import save_checkpoint
 from src.classification.probe_embeddings import (
+    BATCH_SIZE,
     EARLY_STOPPING_PATIENCE,
     IMAGE_SIZE,
     LINEAR_PROBE_LEARNING_RATE,
     NUM_EPOCHS,
-    OUTPUT_DIR,
     PREPROCESSING,
     RANDOM_SEED,
     WEIGHT_DECAY,
@@ -38,6 +40,10 @@ from src.classification.probe_embeddings import (
     smoke_test,
 )
 from src.classification.training import print_metrics, set_seed
+from src.classification.result_paths import result_run_directory, training_method
+from src.classification.training_progress import (
+    TrainingProgress, report_checkpoint, report_dr01_metrics, report_early_stopping, report_epoch_start,
+)
 
 
 def calculate_binary_metrics(
@@ -87,8 +93,8 @@ def train_one_epoch(
     total_loss = 0.0
     total_samples = 0
 
-    progress = tqdm(data_loader, desc="Training linear probe", leave=False)
-    for embeddings, labels in progress:
+    progress = TrainingProgress(len(data_loader))
+    for embeddings, labels in progress.track(data_loader):
         embeddings = embeddings.to(device, non_blocking=True)
         labels = labels.to(device, non_blocking=True)
 
@@ -101,7 +107,7 @@ def train_one_epoch(
         batch_size = embeddings.size(0)
         total_loss += loss.item() * batch_size
         total_samples += batch_size
-        progress.set_postfix(train_loss=f"{total_loss / total_samples:.4f}")
+        progress.update(total_loss / total_samples)
 
     return total_loss / total_samples
 
@@ -164,6 +170,7 @@ def log_tensorboard(
 def train_classifier(
     cache: dict[str, dict[str, torch.Tensor | int | str]],
     device: torch.device,
+    output_dir: Path,
 ) -> None:
     train_loader, val_loader, test_loader = create_embedding_loaders(cache)
     hidden_size = int(cache["train"]["hidden_size"])
@@ -176,16 +183,16 @@ def train_classifier(
         weight_decay=WEIGHT_DECAY,
     )
 
-    best_model_path = OUTPUT_DIR / "best_model.pt"
-    history_path = OUTPUT_DIR / "history.csv"
-    writer = SummaryWriter(log_dir=OUTPUT_DIR / "tensorboard")
+    best_model_path = output_dir / "best_model.pt"
+    history_path = output_dir / "history.csv"
+    writer = SummaryWriter(log_dir=output_dir / "tensorboard")
     best_val_roc_auc = -1.0
     epochs_without_improvement = 0
     history = []
 
     try:
         for epoch in range(1, NUM_EPOCHS + 1):
-            print(f"\nEpoch {epoch}/{NUM_EPOCHS}")
+            report_epoch_start(epoch, NUM_EPOCHS)
             train_loss = train_one_epoch(
                 classifier,
                 train_loader,
@@ -200,8 +207,9 @@ def train_classifier(
                 device,
             )
 
-            print(f"Train loss: {train_loss:.4f}")
-            print_metrics("Val", val_loss, val_metrics)
+            report_dr01_metrics({"train_weighted_bce": train_loss, "train_unweighted_bce": train_loss,
+                                 "val_unweighted_bce": val_loss, "val_dr01_roc_auc": val_metrics["roc_auc"],
+                                 "val_dr01_pr_auc": val_metrics["pr_auc"]})
             log_tensorboard(writer, epoch, train_loss, val_loss, val_metrics)
 
             history.append(
@@ -221,7 +229,8 @@ def train_classifier(
             if val_roc_auc > best_val_roc_auc:
                 best_val_roc_auc = val_roc_auc
                 epochs_without_improvement = 0
-                torch.save(
+                save_checkpoint(
+                    best_model_path,
                     {
                         "epoch": epoch,
                         "classifier_state_dict": classifier.state_dict(),
@@ -230,18 +239,13 @@ def train_classifier(
                         "model_name": MODEL_NAME,
                         "preprocessing": PREPROCESSING,
                     },
-                    best_model_path,
                 )
-                print("Saved new best model:", best_model_path)
+                report_checkpoint(best_model_path.name, "val_roc_auc", val_roc_auc)
             else:
                 epochs_without_improvement += 1
-                print(
-                    f"No improvement for {epochs_without_improvement}/"
-                    f"{EARLY_STOPPING_PATIENCE} epochs"
-                )
 
             if epochs_without_improvement >= EARLY_STOPPING_PATIENCE:
-                print("Early stopping triggered.")
+                report_early_stopping("validation ROC-AUC")
                 break
     finally:
         writer.close()
@@ -266,7 +270,7 @@ def train_classifier(
                 },
             }
         ]
-    ).to_csv(OUTPUT_DIR / "test_results.csv", index=False)
+    ).to_csv(output_dir / "test_results.csv", index=False)
 
 
 def parse_args() -> argparse.Namespace:
@@ -289,6 +293,9 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     set_seed(RANDOM_SEED)
+    method = training_method(pretrained=True)
+    experiment = "vits16_crop_clahe_resize"
+    output_dir = result_run_directory(method, "dinov3_vits16", experiment)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.backends.cudnn.benchmark = device.type == "cuda"
@@ -297,7 +304,7 @@ def main() -> None:
     print("Model:", MODEL_NAME)
     print("Preprocessing:", PREPROCESSING)
     print("Image size:", IMAGE_SIZE)
-    print("Output directory:", OUTPUT_DIR)
+    print("Output directory:", output_dir)
 
     processor = create_processor()
     datasets = create_image_datasets(processor)
@@ -307,10 +314,15 @@ def main() -> None:
         smoke_test(model, datasets["train"], device)
         return
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=False)
     if cache_is_complete() and not args.recompute_embeddings:
         cache = load_embedding_cache()
     else:
-        cache = build_embedding_cache(datasets, device)
-
-    train_classifier(cache, device)
+        cache = build_embedding_cache(datasets, device, output_dir / "embeddings")
+    with (output_dir / "config.json").open("x", encoding="utf-8") as stream:
+        json.dump({"experiment": experiment, "run_id": output_dir.name, "method": method,
+                   "pretrained_weights": MODEL_NAME, "backbone": "frozen", "preprocessing": PREPROCESSING,
+                   "image_size": IMAGE_SIZE, "batch_size": BATCH_SIZE, "num_epochs": NUM_EPOCHS,
+                   "optimizer": "AdamW", "learning_rate": LINEAR_PROBE_LEARNING_RATE,
+                   "weight_decay": WEIGHT_DECAY, "random_seed": RANDOM_SEED}, stream, indent=2)
+    train_classifier(cache, device, output_dir)

@@ -8,6 +8,7 @@ from torch.utils.data import DataLoader, Dataset, TensorDataset
 from tqdm import tqdm
 from transformers import AutoImageProcessor
 
+from src.classification.result_paths import resolve_result_path
 from src.eyepacs_paths import CLASSIFICATION_RESULTS
 from src.classification.dinov3_linear_probe_model import (
     DINOv3LinearProbe,
@@ -32,13 +33,14 @@ EARLY_STOPPING_PATIENCE = 20
 RANDOM_SEED = 42
 NUM_WORKERS = 2
 PIN_MEMORY = True
-OUTPUT_DIR = (
+LEGACY_RUN = (
     CLASSIFICATION_RESULTS
-    / "dinov3_linear_probe"
-    / "vits16"
+    / "transfer_learning"
+    / "dinov3_vits16"
     / "vits16_crop_clahe_resize"
+    / "legacy"
 )
-EMBEDDINGS_DIR = OUTPUT_DIR / "embeddings"
+EMBEDDINGS_DIR = LEGACY_RUN / "embeddings"
 
 
 class DINOv3ImageDataset(Dataset):
@@ -182,12 +184,12 @@ def smoke_test(
     print_parameter_summary(model)
 
 
-def cache_path(split_name: str) -> Path:
-    return EMBEDDINGS_DIR / f"{split_name}.pt"
+def cache_path(split_name: str, cache_dir: Path = EMBEDDINGS_DIR) -> Path:
+    return resolve_result_path(cache_dir / f"{split_name}.pt")
 
 
-def cache_is_complete() -> bool:
-    return all(cache_path(split).exists() for split in ("train", "val", "test"))
+def cache_is_complete(cache_dir: Path = EMBEDDINGS_DIR) -> bool:
+    return all(cache_path(split, cache_dir).exists() for split in ("train", "val", "test"))
 
 
 def extract_embeddings(
@@ -236,16 +238,17 @@ def extract_embeddings(
 def build_embedding_cache(
     datasets: dict[str, DINOv3ImageDataset],
     device: torch.device,
+    cache_dir: Path,
 ) -> dict[str, dict[str, torch.Tensor | int | str]]:
     model = DINOv3LinearProbe().to(device)
     print_parameter_summary(model)
     smoke_test(model, datasets["train"], device)
 
-    EMBEDDINGS_DIR.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=False)
     cache = {}
     for split_name, dataset in datasets.items():
         split_cache = extract_embeddings(model, dataset, split_name, device)
-        torch.save(split_cache, cache_path(split_name))
+        torch.save(split_cache, cache_path(split_name, cache_dir))
         cache[split_name] = split_cache
 
     return cache

@@ -131,7 +131,9 @@ preprocessing="crop_clahe_resize"
 preprocessing="crop_greenben_resize"
 ```
 
-The original entry point writes under `results/classification/transfer_learning/` using `RUN_NAME`. Choose a fresh `RUN_NAME` when changing the default experiment. The script refuses to use an existing run directory.
+The default entry point uses `RUN_NAME` as the experiment name and generates a new run ID. Named experiments also accept `--run-id` and refuse to reuse an existing run directory. The category comes from the effective training method, which is shown with the destination in `--dry-run`.
+
+Classification results use `results/classification/<category>/<model>/<experiment>/<run_id>/`. The available categories are `from_scratch`, `transfer_learning`, `knowledge_distillation`, `fine_tuning`, and `hierarchy`. See the [migration report](docs/classification/result_migration/README.md) for the category rules, historic paths, and resume verification.
 
 ## Training
 
@@ -172,7 +174,7 @@ All four use ImageNet weights, CLAHE at 512 × 512, the same patient split, seed
 
 Every epoch is eligible for the selected checkpoint. The monitor is validation ROC-AUC for Base, validation loss for binary Tiny and validation binary BCE for five-grade Tiny. The current preset stops after four epochs without improvement once full fine-tuning begins. The first epoch counted for gradual unfreezing is epoch 9. The archived scheduler runs record their historical patience of eight in `config.json`.
 
-Each run creates `results/classification/transfer_learning/<architecture>/<variant>/<run_id>/` with its effective `config.json`, best checkpoint by validation ROC-AUC, `history.csv`, and TensorBoard logs. The history includes the LR, the number of trainable parameters, and whether early stopping is active for each epoch. Compare validation ROC-AUC and the validation loss curves to the historical Base run in `convnext_base_crop_clahe_resize`.
+Each run creates `results/classification/transfer_learning/<architecture>/<variant>/<run_id>/` with its effective `config.json`, best checkpoint by validation ROC-AUC, `history.csv`, and TensorBoard logs. The history includes the LR, the number of trainable parameters, and whether early stopping is active for each epoch. Compare validation ROC-AUC and the validation loss curves to the historical Base run in `convnext_base_crop_clahe_resize/legacy`.
 
 Once a run is selected on validation, evaluate its best checkpoint on the saved test split:
 
@@ -223,6 +225,12 @@ Run `python scripts/train_transfer_learning.py --experiment convnext_tiny_partia
 Each run under `results/classification/transfer_learning/convnext_tiny/convnext_tiny_partial/<run_id>/` records the trainable parameter count and `val_minus_train_eval_loss` in its history and TensorBoard logs. A positive gap means validation loss is higher than evaluation-mode loss on the fixed 1024-image training sample.
 
 ## ConvNeXt-Tiny five-grade training
+
+New runs in the shared five-grade trainer save `last_checkpoint.pt` after each completed epoch.
+Run `python scripts/train_transfer_learning.py --resume <run-directory>` with the same run directory
+to continue with the recorded optimizer, scheduler and early-stopping state. If the first epoch was
+interrupted, resume starts it again. The checkpoint also stores the run configuration so that resume
+can restore a missing or unreadable `config.json`.
 
 Run `python scripts/train_transfer_learning.py --experiment convnext_tiny_5class` from the project root. Each run uses the versioned [patient split](manifests/original/split.csv) and fine-tunes ImageNet weights using unweighted five-class cross-entropy on grades 0–4. Validation uses the existing binary metrics at threshold 0.5, with the DR score given by the summed softmax probabilities of grades 1–4.
 
@@ -398,7 +406,7 @@ results/classification/transfer_learning/<architecture>/<variant>/tensorboard/
 Start TensorBoard from the project root:
 
 ```powershell
-tensorboard --logdir results/classification/transfer_learning
+tensorboard --logdir results/classification
 ```
 
 Then open the URL printed by TensorBoard in your browser.
@@ -448,7 +456,7 @@ python scripts/train_dinov3_linear_probe.py
 Embeddings and results are stored under:
 
 ```text
-results/classification/dinov3_linear_probe/vits16/vits16_crop_clahe_resize/
+results/classification/transfer_learning/dinov3_vits16/vits16_crop_clahe_resize/<run_id>/
 ```
 
 The directory contains:

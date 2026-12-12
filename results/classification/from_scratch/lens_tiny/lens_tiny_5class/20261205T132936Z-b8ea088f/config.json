@@ -1,0 +1,74 @@
+{
+  "experiment": "lens_tiny_5class",
+  "run_id": "20261205T132936Z-b8ea088f",
+  "training": {
+    "model_name": "lens_tiny",
+    "training_mode": "from_scratch",
+    "preprocessing": "crop_clahe_resize",
+    "image_size": 512,
+    "batch_size": 8,
+    "num_epochs": 60,
+    "learning_rate": 0.0003,
+    "classifier_learning_rate": 0.0001,
+    "backbone_last_stage_learning_rate": 1e-05,
+    "weight_decay": 0.0001,
+    "classifier_dropout": 0.2,
+    "early_stopping_patience": 8,
+    "random_seed": 42,
+    "num_workers": 3,
+    "pin_memory": true,
+    "preprocessed": true,
+    "prefetch_factor": 1,
+    "persistent_workers": true,
+    "dataloader_seed": 42,
+    "use_scheduler": true,
+    "min_delta_val_loss": 0.0,
+    "split_learning_rates": false,
+    "effective_batch_size": 32,
+    "warmup_epochs": 5,
+    "lens_kernel_sizes": [
+      3,
+      7
+    ],
+    "lens_expansion_ratio": 3,
+    "lens_nested_fusion": true,
+    "lens_spatial_attention": true,
+    "lens_drop_path": 0.05,
+    "ordinal_loss_weight": 0.0,
+    "dr01_loss_weight": 0.0
+  },
+  "classes": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "target": "level",
+  "pretrained_weights": null,
+  "optimizer": "AdamW",
+  "optimizer_param_groups": {
+    "all": {
+      "learning_rate": 0.0003,
+      "weight_decay": 0.0001
+    }
+  },
+  "loss": "CrossEntropyLoss",
+  "scheduler": "warmup_cosine",
+  "amp_dtype": "bfloat16",
+  "cudnn_benchmark": true,
+  "checkpoint_monitor": "val_binary_bce",
+  "early_stopping_monitor": "val_binary_bce",
+  "min_delta_binary_bce": 0.0,
+  "binary_threshold": 0.5,
+  "data": {
+    "dataset": "clean_dataset",
+    "images_dir": "F:\\ZPB\\dataset\\original\\train",
+    "split_manifest": "manifest.csv",
+    "source_split": "manifests/clean_dataset/manifest.csv",
+    "split_sha256": "eb1cff9611774ce6e66e8343d545b34fc2c17f93656bb10dad28b39aafb2e1ad",
+    "augmentation_splits": [
+      "train"
+    ]
+  }
+}
