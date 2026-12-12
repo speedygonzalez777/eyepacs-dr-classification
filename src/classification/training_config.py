@@ -45,10 +45,15 @@ class TrainingConfig:
     kd_teacher_run: str | None = None
     kd_temperature: float = 3.0
     kd_weight: float = 0.5
+    lens_detail_size: int | None = None
+    local_loss_weight: float = 0.0
+    specialist_pos_weight: float | None = None
+    specialist_max_metric_drop: float = 0.01
 
 
 PREPROCESSED_VARIANTS = ("crop_resize", "crop_clahe_resize")
 MAX_LENS_BATCH_SIZE = 20
+MAX_SPECIALIST_BATCH_SIZE = 32
 
 
 def with_preprocessed_input(config: TrainingConfig) -> TrainingConfig:

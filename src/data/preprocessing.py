@@ -25,10 +25,10 @@ def crop_black_border(
     if not mask.any():
         return image
     
-    y_indices, x_indices = mask.nonzero()
-
-    y_min, y_max = y_indices.min(), y_indices.max()
-    x_min, x_max = x_indices.min(), x_indices.max()
+    occupied_rows = np.flatnonzero(mask.any(axis=1))
+    occupied_cols = np.flatnonzero(mask.any(axis=0))
+    y_min, y_max = occupied_rows[0], occupied_rows[-1]
+    x_min, x_max = occupied_cols[0], occupied_cols[-1]
 
     height, width = image.shape[:2]
 

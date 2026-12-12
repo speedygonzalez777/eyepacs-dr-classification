@@ -1,6 +1,5 @@
 import argparse
 from dataclasses import asdict, replace
-from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import math
@@ -8,17 +7,25 @@ import re
 from pathlib import Path
 import subprocess
 import sys
-from uuid import uuid4
 
 import numpy as np
 import pandas as pd
 import torch
+from filelock import FileLock, Timeout
 from torch import nn
 from torch.utils.tensorboard import SummaryWriter
 from torchvision import __version__ as torchvision_version
 
 from src.eyepacs_paths import DATASET_MANIFESTS, PROJECT_ROOT, REFERENCE_SPLIT, TRAIN_EVAL_MANIFEST
 from src.classification.checkpoint_selection import BCE_MONITOR, F2_MONITOR
+from src.classification.detail_data import DETAIL_1024_AUGMENTATION, DetailAugmentation
+from src.classification.detail_dr01 import DETAIL_EXPERIMENTS, DETAIL_FINETUNE, DETAIL_FINETUNE_1024
+from src.classification.detail_multitask import DETAIL_MULTITASK_1024
+from src.classification.dr01_specialist import SPECIALIST_MODEL
+from src.classification.grade_resume import ResumeError, require_run_directory
+from src.classification.result_paths import resolve_result_path, result_run_directory, training_method
+from src.classification.lens_dual import DUAL_MODEL
+from src.classification.lens_net_v3a import LENS_GENERATION_MODELS, generation_architecture
 from src.classification.evaluation import read_dataset, sha256_file
 from src.data.splits import create_patient_level_split
 from src.classification.transfer_learning_model import (
@@ -27,7 +34,8 @@ from src.classification.transfer_learning_model import (
 )
 from src.classification.architectures import IMAGENET_WEIGHTS, TIMM_MODELS
 from src.classification.training_config import (
-    MAX_LENS_BATCH_SIZE, PREPROCESSED_VARIANTS, TrainingConfig, optimizer_settings, with_preprocessed_input,
+    MAX_LENS_BATCH_SIZE, MAX_SPECIALIST_BATCH_SIZE, PREPROCESSED_VARIANTS, TrainingConfig,
+    optimizer_settings, with_preprocessed_input,
 )
 from src.data.preprocessing import PREPROCESSING_FUNCTIONS
 from src.classification.presets import (
@@ -39,8 +47,9 @@ from src.classification.presets import (
     FIVE_CLASS_CONFIGS,
     IMAGES_DIR,
     LABELS_CSV,
+    LENS_GENERATION_KD_EXPERIMENTS,
+    LENS_V2_KD_SNAPSHOT_EPOCHS,
     PLATEAU_SETTINGS,
-    RESULTS_DIR,
     RUN_NAME,
     SPLIT_FRACTIONS,
     TINY_EXPERIMENT,
@@ -56,12 +65,14 @@ from src.classification.training import (
     create_model,
     create_optimizer,
     evaluate,
-    print_metrics,
     set_seed,
     train_eval_sample,
     train_one_epoch,
 )
 from src.classification.saved_run import evaluate_checkpoint, evaluate_saved_run
+from src.classification.training_progress import (
+    report_checkpoint, report_dr01_metrics, report_early_stopping, report_epoch_start,
+)
 
 
 def save_experiment_config(
@@ -108,6 +119,7 @@ def save_experiment_config(
         "experiment": experiment,
         "training": asdict(config),
         "pretrained_weights": IMAGENET_WEIGHTS[config.model_name] if pretrained else None,
+        "method": training_method(pretrained=pretrained),
         "optimizer": "AdamW",
         **({"optimizer_param_groups": optimizer_settings(optimizer)} if optimizer is not None else {}),
         "loss": "BCEWithLogitsLoss",
@@ -210,7 +222,7 @@ def run_training(
     print("Epochs:", config.num_epochs)
     print("Output directory:", output_dir)
     print("TensorBoard:")
-    print("  tensorboard --logdir results/classification/transfer_learning")
+    print("  tensorboard --logdir results/classification")
 
     if dataset is not None:
         labels_df, split_hash = read_dataset(dataset)
@@ -279,8 +291,6 @@ def run_training(
     history_path = output_dir / "history.csv"
 
     for epoch in range(1, config.num_epochs + 1):
-        print(f"\nEpoch {epoch}/{config.num_epochs}")
-
         model.train()
         if config.training_mode == "head_only":
             configure_training_mode(model, config)
@@ -301,7 +311,7 @@ def run_training(
             )
         _, trainable_parameters = count_parameters(model)
         learning_rate = optimizer.param_groups[0]["lr"]
-        print(f"Trainable parameters: {trainable_parameters:,}/{total_parameters:,}")
+        report_epoch_start(epoch, config.num_epochs)
 
         train_loss = train_one_epoch(
             model=model,
@@ -322,8 +332,9 @@ def run_training(
             amp_dtype=amp_dtype,
         )
 
-        print(f"Train loss: {train_loss:.4f}")
-        print_metrics("Val", val_loss, val_metrics)
+        report_dr01_metrics({"train_weighted_bce": train_loss, "train_unweighted_bce": train_loss,
+                             "val_unweighted_bce": val_loss, "val_dr01_roc_auc": val_metrics["roc_auc"],
+                             "val_dr01_pr_auc": val_metrics["pr_auc"]})
 
         writer.add_scalar("Loss/train", train_loss, epoch)
         writer.add_scalar("Loss/val", val_loss, epoch)
@@ -357,23 +368,18 @@ def run_training(
             writer.add_scalar("Train/trainable_parameters", trainable_parameters, epoch)
         if train_eval_loader is not None:
             train_eval_loss, _ = evaluate(model, train_eval_loader, criterion, device, amp_dtype=amp_dtype)
-            print(f"Train eval loss: {train_eval_loss:.4f}")
             epoch_result["train_eval_loss"] = train_eval_loss
             writer.add_scalar("Loss/train_eval", train_eval_loss, epoch)
             if tiny_partial:
                 loss_gap = val_loss - train_eval_loss
                 epoch_result["val_minus_train_eval_loss"] = loss_gap
                 writer.add_scalar("Loss/val_minus_train_eval", loss_gap, epoch)
-                print(f"Val loss minus train eval loss: {loss_gap:+.4f}")
         writer.flush()
         history.append(epoch_result)
 
         current_val_roc_auc = float(val_metrics["roc_auc"])
         if scheduler is not None:
             scheduler.step(current_val_roc_auc)
-            next_learning_rate = optimizer.param_groups[0]["lr"]
-            if next_learning_rate != learning_rate:
-                print(f"Learning rate for next epoch: {next_learning_rate:g}")
 
         if tiny:
             save_best = val_loss < best_val_loss
@@ -425,18 +431,15 @@ def run_training(
             torch.save(checkpoint, tmp_model_path)
             tmp_model_path.replace(best_model_path)
 
-            print(f"Saved new best model: {best_model_path}")
+            report_checkpoint(best_model_path.name, "val_loss" if tiny else "val_roc_auc",
+                              val_loss if tiny else current_val_roc_auc)
         if not reset_patience and early_stopping_active:
             epochs_without_improvement += 1
-            print(
-                f"No improvement for {epochs_without_improvement}/"
-                f"{config.early_stopping_patience} epochs"
-            )
 
         pd.DataFrame(history).to_csv(history_path, index=False)
 
         if epochs_without_improvement >= config.early_stopping_patience:
-            print("Early stopping triggered.")
+            report_early_stopping("validation loss" if tiny else "validation ROC-AUC")
             break
 
     writer.close()
@@ -455,12 +458,38 @@ def run_training(
     print("Results saved to:", output_dir)
 
 
+def run_named_five_class(output_dir, experiment=None, dataset=None, config=None, *, pretrained=False, resume=False):
+    from src.classification.train_convnext_tiny_5class import run_five_class
+
+    if resume:
+        require_run_directory(output_dir)
+    else:
+        output_dir.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with FileLock(output_dir.parent / f".{output_dir.name}.lock", timeout=0):
+            run_five_class(output_dir, experiment, dataset, config=config, pretrained=pretrained, resume=resume)
+    except Timeout as error:
+        raise ResumeError(f"Another training process holds the run lock for {output_dir}.") from error
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train EyePACS transfer-learning models.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--experiment", choices=tuple(EXPERIMENT_CONFIGS), help="Train a named experiment.")
+    mode.add_argument("--resume", type=Path, metavar="RUN_DIR", help="Continue a five-grade run from the latest committed epoch.")
     mode.add_argument("--evaluate-test", type=Path, metavar="RUN_DIR", help="Test a selected experiment run.")
-    parser.add_argument("--use-best-val-ce", action="store_true", help="Evaluate a run's secondary validation CE checkpoint.")
+    mode.add_argument("--evaluate-validation", type=Path, metavar="RUN_DIR", help="Evaluate a saved run on validation.")
+    checkpoint = parser.add_mutually_exclusive_group()
+    checkpoint.add_argument("--use-best-val-ce", action="store_true", help="Evaluate the secondary validation CE checkpoint.")
+    checkpoint.add_argument("--use-best-macro-f1", action="store_true", help="Evaluate the named macro F1 checkpoint.")
+    checkpoint.add_argument("--use-best-tuned-f2", action="store_true", help="Evaluate the secondary tuned F2 checkpoint.")
+    checkpoint.add_argument("--specialist-checkpoint", choices=("f2", "dr01_bce", "recommended"))
+    checkpoint.add_argument("--detail-checkpoint", choices=("auc", "ap", "f1", "f2", "bce"))
+    parser.add_argument("--detail-stage", choices=("head", "finetune"), help="Evaluate a stage-specific Detail checkpoint.")
+    parser.add_argument("--export-predictions", type=Path, help="Export standalone Detail validation predictions to CSV.")
+    parser.add_argument("--detail-augmentation-json", type=Path, help="Override the standalone Detail augmentation settings.")
+    parser.add_argument("--detail-augmentation-profile", choices=("legacy", "extended"), help="Select the Detail augmentation profile.")
+    parser.add_argument("--save-attention", action="store_true", help="Save per-image Dual patch attention during evaluation.")
     parser.add_argument("--dataset", choices=tuple(DATASET_MANIFESTS), help="Use a versioned image roster.")
     preprocessing = parser.add_mutually_exclusive_group()
     preprocessing.add_argument("--no-clahe", action="store_true", help="Use crop_resize for a named timm or LENS experiment.")
@@ -479,22 +508,47 @@ def main() -> None:
     parser.add_argument("--min-specificity", type=float, help="Minimum validation specificity for F2 selection.")
     parser.add_argument("--ordinal-loss-weight", type=float, help="Override the LENS ordinal BCE weight.")
     parser.add_argument("--dr01-loss-weight", type=float, help="Override the LENS balanced DR0/DR1 BCE weight.")
+    parser.add_argument("--local-loss-weight", type=float, help="Override the Dual local auxiliary CE weight.")
+    parser.add_argument("--specialist-pos-weight", type=float, help="Override the specialist's train-derived DR1 weight.")
     parser.add_argument("--run-id", help="Assign a unique ID to a named experiment.")
     parser.add_argument("--dry-run", action="store_true", help="Print the resolved settings without training.")
     args = parser.parse_args()
-    positive = ("batch_size", "num_epochs", "backbone_lr", "classifier_learning_rate", "early_stopping_patience")
+    positive = ("batch_size", "num_epochs", "backbone_lr", "classifier_learning_rate", "early_stopping_patience",
+                "specialist_pos_weight")
     lens_only = ("ordinal_loss_weight", "dr01_loss_weight")
-    nonnegative = ("weight_decay", "classifier_dropout", "early_stopping_min_delta", "min_specificity", *lens_only)
+    nonnegative = (
+        "weight_decay", "classifier_dropout", "early_stopping_min_delta", "min_specificity", "local_loss_weight", *lens_only,
+    )
     overrides = {name: getattr(args, name) for name in (*positive, *nonnegative) if getattr(args, name) is not None}
 
-    if args.evaluate_test is not None:
+    if args.evaluate_test is not None or args.evaluate_validation is not None:
         if (overrides or args.preprocessed or args.dataset or args.no_clahe or args.preprocessing
-                or args.random_init or args.run_id or args.dry_run or args.checkpoint_monitor):
-            parser.error("--evaluate-test uses the settings recorded by the run")
-        evaluate_saved_run(args.evaluate_test, use_best_val_ce=args.use_best_val_ce)
+                or args.random_init or args.run_id or args.dry_run or args.checkpoint_monitor or args.detail_augmentation_json
+                or args.detail_augmentation_profile):
+            parser.error("Saved-run evaluation uses the settings recorded by the run")
+        evaluate_saved_run(resolve_result_path(args.evaluate_test or args.evaluate_validation), use_best_val_ce=args.use_best_val_ce,
+                           use_best_macro_f1=args.use_best_macro_f1, use_best_tuned_f2=args.use_best_tuned_f2,
+                           split="test" if args.evaluate_test else "val",
+                           save_attention=args.save_attention, specialist_checkpoint=args.specialist_checkpoint,
+                           detail_checkpoint=args.detail_checkpoint, predictions_file=args.export_predictions,
+                           detail_stage=args.detail_stage)
         return
-    if args.use_best_val_ce:
-        parser.error("--use-best-val-ce requires --evaluate-test")
+    if (args.use_best_val_ce or args.use_best_macro_f1 or args.use_best_tuned_f2 or args.save_attention or args.specialist_checkpoint
+            or args.detail_checkpoint or args.detail_stage or args.export_predictions):
+        parser.error("Checkpoint and attention options require saved-run evaluation")
+    if args.resume is not None:
+        if (overrides or args.preprocessed or args.dataset or args.no_clahe or args.preprocessing
+                or args.random_init or args.run_id or args.dry_run or args.checkpoint_monitor or args.detail_augmentation_json
+                or args.detail_augmentation_profile):
+            parser.error("Resume uses the settings recorded by the run")
+        try:
+            directory = resolve_result_path(args.resume)
+            if directory.parent.name == "segments" and (directory.parent.parent / "resume_provenance.json").is_file():
+                directory = directory.parent.parent
+            run_named_five_class(directory, resume=True)
+        except ResumeError as error:
+            parser.error(str(error))
+        return
 
     if (args.dataset or args.run_id) and not args.experiment:
         parser.error("--dataset and --run-id require --experiment")
@@ -510,15 +564,32 @@ def main() -> None:
     config = EXPERIMENT_CONFIGS[args.experiment] if args.experiment else DEFAULT_CONFIG
     five_class = args.experiment in FIVE_CLASS_CONFIGS
     timm = config.model_name in TIMM_MODELS
-    lens = config.training_mode == "from_scratch"
+    multitask = config.model_name == DETAIL_MULTITASK_1024
+    lens = config.training_mode == "from_scratch" or config.model_name in (DETAIL_FINETUNE, DETAIL_FINETUNE_1024) or multitask
+    specialist = config.model_name == SPECIALIST_MODEL
+    detail = config.model_name in DETAIL_EXPERIMENTS
+    detail_finetune = config.model_name in (DETAIL_FINETUNE, DETAIL_FINETUNE_1024)
+    if multitask and (args.random_init or args.classifier_dropout is not None or any(name in overrides for name in lens_only)):
+        parser.error("Multitask preserves the source DR01 head and uses the two preset BCE losses.")
+    if detail_finetune and args.random_init:
+        parser.error("Use lens_detail_dr01 for random initialization.")
+    if (args.detail_augmentation_json or args.detail_augmentation_profile) and not detail:
+        parser.error("Detail augmentation options require a standalone Detail preset")
+    if detail and (any(name in overrides for name in lens_only)
+                   or (args.classifier_learning_rate is not None and config.model_name != DETAIL_FINETUNE_1024)):
+        parser.error("Standalone Detail uses a single learning rate and its own BCE only")
+    if args.specialist_pos_weight is not None and not specialist:
+        parser.error("--specialist-pos-weight requires the DR01 specialist")
+    if specialist and (args.checkpoint_monitor or args.classifier_learning_rate is not None):
+        parser.error("The specialist uses DR01 AUC selection and a single optimizer parameter group")
     if not lens and any(name in overrides for name in lens_only):
         parser.error("Auxiliary loss weights require a LENS experiment")
-    if not five_class and (args.checkpoint_monitor or args.min_specificity is not None):
+    if not five_class and (args.checkpoint_monitor or (args.min_specificity is not None and not detail)):
         parser.error("--checkpoint-monitor and --min-specificity require a named five-grade experiment")
     if args.checkpoint_monitor:
         overrides["checkpoint_monitor"] = F2_MONITOR if args.checkpoint_monitor == "f2" else BCE_MONITOR
-    uses_f2 = overrides.get("checkpoint_monitor", config.checkpoint_monitor) == F2_MONITOR
-    if args.min_specificity is not None and (not uses_f2 or args.min_specificity > 1):
+    uses_f2 = overrides.get("checkpoint_monitor", config.checkpoint_monitor) == F2_MONITOR or specialist
+    if args.min_specificity is not None and (not (uses_f2 or detail) or args.min_specificity > 1):
         parser.error("--min-specificity requires F2 selection and a value in [0, 1]")
     if (args.no_clahe or args.random_init) and not (timm or lens):
         parser.error("--no-clahe and --random-init require a named timm or LENS experiment")
@@ -534,40 +605,90 @@ def main() -> None:
         overrides["min_delta_f2" if uses_f2 else field] = min_delta
 
     backbone_lr = overrides.pop("backbone_lr", None)
-    grouped = timm or config.model_name in {"convnext_tiny", "efficientnet_b3"} or config.training_mode == "convnext_partial_finetune"
+    grouped = (timm or config.model_name in {"convnext_tiny", "efficientnet_b3", DETAIL_FINETUNE_1024, DETAIL_MULTITASK_1024}
+               or config.training_mode == "convnext_partial_finetune")
     if backbone_lr is not None:
         overrides["backbone_last_stage_learning_rate" if grouped else "learning_rate"] = backbone_lr
     if not grouped and args.classifier_learning_rate is not None:
         overrides["split_learning_rates"] = True
 
-    if args.preprocessed:
+    if args.preprocessed and config.model_name not in LENS_GENERATION_MODELS:
         config = with_preprocessed_input(config)
     config = replace(config, **overrides)
-    if lens and config.batch_size > MAX_LENS_BATCH_SIZE:
-        parser.error(f"LENS physical batch size cannot exceed {MAX_LENS_BATCH_SIZE}")
+    max_batch = MAX_SPECIALIST_BATCH_SIZE if specialist or detail else MAX_LENS_BATCH_SIZE
+    if lens and config.batch_size > max_batch:
+        parser.error(f"LENS physical batch size cannot exceed {max_batch}")
     if config.effective_batch_size and config.effective_batch_size % config.batch_size:
         parser.error(f"--batch-size must divide the effective batch size ({config.effective_batch_size})")
     dataset = args.dataset or ("clean_dataset" if timm or lens else "original" if five_class else None)
+    if config.model_name in LENS_GENERATION_MODELS and (
+        dataset != "clean_dataset" or config.preprocessing != "crop_clahe_resize" or config.num_epochs > 120
+        or config.checkpoint_monitor != FIVE_CLASS_CONFIGS[args.experiment].checkpoint_monitor
+        or config.ordinal_loss_weight or config.dr01_loss_weight or config.split_learning_rates
+    ):
+        parser.error("The LensNet generation presets use clean_dataset, CLAHE and Macro F1, up to 120 epochs")
+    if (detail or multitask) and (dataset != "clean_dataset" or config.preprocessing != "crop_clahe_resize"):
+        parser.error("Standalone Detail requires clean_dataset and its matching CLAHE cache")
+    augmentation = None
+    if detail:
+        try:
+            profile = args.detail_augmentation_profile or ("extended" if config.model_name == DETAIL_FINETUNE_1024 else "legacy")
+            augmentation = DETAIL_1024_AUGMENTATION if profile == "extended" else DetailAugmentation()
+            if args.detail_augmentation_json:
+                values = json.loads(args.detail_augmentation_json.read_text(encoding="utf-8"))
+                augmentation = replace(augmentation, **values)
+        except (OSError, ValueError, TypeError) as error:
+            parser.error(str(error))
+    dual = config.model_name == DUAL_MODEL
+    if specialist and (
+        dataset != "clean_dataset" or config.preprocessing != "crop_clahe_resize"
+        or config.ordinal_loss_weight or config.dr01_loss_weight or args.random_init
+    ):
+        parser.error("The specialist requires clean_dataset, CLAHE, the frozen global checkpoint and its own BCE only")
+    if args.local_loss_weight is not None and not dual:
+        parser.error("--local-loss-weight requires a LENS-Dual experiment")
+    if dual and (dataset != "clean_dataset" or config.preprocessing != "crop_clahe_resize" or not uses_f2
+                 or config.ordinal_loss_weight or config.dr01_loss_weight):
+        parser.error("LENS-Dual requires clean_dataset, CLAHE, F2 selection and disabled ordinal/DR0/DR1 losses")
     if config.kd_teacher_run is not None and (
-        dataset != "clean_dataset" or config.preprocessing != "crop_clahe_resize" or not uses_f2
+        dataset != "clean_dataset" or config.preprocessing != "crop_clahe_resize"
+        or not (uses_f2 or args.experiment in LENS_GENERATION_KD_EXPERIMENTS)
         or config.dr01_loss_weight
     ):
-        parser.error("The LENS KD preset requires clean_dataset, crop_clahe_resize, F2 selection and disabled DR0/DR1 loss")
-    pretrained = not (args.random_init or lens)
+        parser.error("LENS KD requires clean_dataset, crop_clahe_resize, the preset monitor and disabled DR0/DR1 loss")
+    pretrained = detail_finetune or multitask or not (args.random_init or lens)
+    method = training_method(
+        pretrained=pretrained, teacher=config.kd_teacher_run is not None, hierarchy=specialist or multitask,
+        task_checkpoint=detail_finetune or multitask, frozen_source=specialist or multitask,
+    )
+    experiment = args.experiment or RUN_NAME
+    output_dir = result_run_directory(method, config.model_name, experiment, args.run_id)
     if args.dry_run:
         print(json.dumps({"experiment": args.experiment, "dataset": dataset, "five_class": five_class,
-                          "pretrained": pretrained, "training": asdict(config)}, indent=2))
+                          "pretrained": pretrained, "training": asdict(config),
+                          "method": method, "output_dir": str(output_dir),
+                          **({"architecture": generation_architecture(config.model_name)}
+                             if config.model_name in LENS_GENERATION_MODELS else {}),
+                          **({"snapshot_epochs": LENS_V2_KD_SNAPSHOT_EPOCHS}
+                             if args.experiment in LENS_GENERATION_KD_EXPERIMENTS else {}),
+                          **({"augmentation": asdict(augmentation)} if detail else {}),
+                          **({"augmentation": asdict(DETAIL_1024_AUGMENTATION),
+                              "severity_head": [256, 64, 1], "severity_weight": .5,
+                              "accumulation": 32 // config.batch_size} if multitask else {})}, indent=2))
         return
 
     if args.experiment is None:
-        run_training(config, RESULTS_DIR / config.model_name / RUN_NAME)
+        run_training(config, output_dir, pretrained=pretrained)
         return
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_id = args.run_id or f"{timestamp}-{uuid4().hex[:8]}"
-    output_dir = RESULTS_DIR / config.model_name / args.experiment / run_id
-    if five_class:
-        from src.classification.train_convnext_tiny_5class import run_five_class
+    if multitask:
+        from src.classification.train_detail_multitask import run_detail_multitask
 
-        run_five_class(output_dir, args.experiment, dataset, config=config, pretrained=pretrained)
+        run_detail_multitask(output_dir, config)
+    elif detail:
+        from src.classification.train_detail_dr01 import run_detail_dr01
+
+        run_detail_dr01(output_dir, config, augmentation)
+    elif five_class:
+        run_named_five_class(output_dir, args.experiment, dataset, config, pretrained=pretrained)
     else:
         run_training(config, output_dir, args.experiment, dataset, pretrained=pretrained)

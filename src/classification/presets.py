@@ -2,8 +2,14 @@
 from dataclasses import replace
 
 from src.classification.architectures import TIMM_MODELS
-from src.classification.checkpoint_selection import F2_MONITOR
+from src.classification.checkpoint_selection import DR01_AUC_MONITOR, F2_MONITOR, MACRO_F1_MONITOR
+from src.classification.detail_dr01 import DETAIL_DR01, DETAIL_FINETUNE, DETAIL_FINETUNE_1024
+from src.classification.detail_multitask import DETAIL_MULTITASK_1024
+from src.classification.dr01_specialist import SPECIALIST_EXPERIMENT, SPECIALIST_MODEL
 from src.classification.lens_net import LENS_VARIANTS
+from src.classification.lens_net_v2 import LENS_GENERATION_MODELS, LENS_V2
+from src.classification.lens_net_v3a import LENS_V3A
+from src.classification.lens_dual import DUAL_MODEL
 # Preserve the historical imports used by scripts and saved-run tooling.
 from src.classification.training_config import TrainingConfig, with_preprocessed_input
 from src.eyepacs_paths import CLASSIFICATION_RESULTS, DATASET_ROOT
@@ -118,14 +124,41 @@ LENS_TINY_KD_F2_CONFIG = replace(
     LENS_F2_CONFIGS["lens_tiny_5class_f2"],
     kd_teacher_run="results/classification/transfer_learning/convnext_tiny/convnext_tiny_5class/20261204T175843Z-2f30a63e",
 )
+LENS_DUAL_F2_CONFIG = with_preprocessed_input(replace(
+    LENS_F2_CONFIGS["lens_tiny_5class_f2"], model_name=DUAL_MODEL, lens_detail_size=768, local_loss_weight=0.2, batch_size=8,
+))
+LENS_GENERATION_CONFIG = replace(
+    with_preprocessed_input(LENS_TINY_CONFIG), batch_size=16, num_epochs=120, warmup_epochs=10, early_stopping_patience=12,
+    min_delta_val_loss=0.001, checkpoint_monitor=MACRO_F1_MONITOR, require_bf16=True, persistent_workers=False,
+)
+LENS_V2_KD_EXPERIMENT = f"{LENS_V2}_5class_kd"
+LENS_V3A_KD_EXPERIMENT = f"{LENS_V3A}_5class_kd"
+LENS_GENERATION_KD_EXPERIMENTS = {LENS_V2_KD_EXPERIMENT: LENS_V2, LENS_V3A_KD_EXPERIMENT: LENS_V3A}
+LENS_V2_KD_SNAPSHOT_EPOCHS = (20, 40, 60)
+LENS_KD_TEACHER_EPOCH = 4
+LENS_KD_TEACHER_SHA256 = "51f865a5d5e05df10edb6cfbe454cd7469be6e32ef907dd3ac55779e876e1eb3"
+LENS_V2_KD_CONFIG = replace(
+    LENS_GENERATION_CONFIG, model_name=LENS_V2, kd_teacher_run=LENS_TINY_KD_F2_CONFIG.kd_teacher_run,
+    kd_temperature=LENS_TINY_KD_F2_CONFIG.kd_temperature, kd_weight=LENS_TINY_KD_F2_CONFIG.kd_weight,
+)
 FIVE_CLASS_CONFIGS = {
     **{f"{name}_5class": config for name, config in IMAGENET_CONFIGS.items()},
     "convnext_tiny_5class": TINY_CONFIG,
     "convnext_tiny_5class_no_clahe": NO_CLAHE_CONFIG,
     **LENS_CONFIGS,
     **LENS_F2_CONFIGS,
+    **{f"{name}_5class": replace(LENS_GENERATION_CONFIG, model_name=name) for name in LENS_GENERATION_MODELS},
+    LENS_V2_KD_EXPERIMENT: LENS_V2_KD_CONFIG,
+    LENS_V3A_KD_EXPERIMENT: replace(LENS_V2_KD_CONFIG, model_name=LENS_V3A),
     "lens_tiny_5class_kd_f2": LENS_TINY_KD_F2_CONFIG,
     "lens_tiny_5class_kd_ordinal_f2": replace(LENS_TINY_KD_F2_CONFIG, ordinal_loss_weight=0.1),
+    "lens_dual_tiny_5class_f2": LENS_DUAL_F2_CONFIG,
+    "lens_dual_tiny_5class_kd_f2": replace(LENS_DUAL_F2_CONFIG, kd_teacher_run=LENS_TINY_KD_F2_CONFIG.kd_teacher_run),
+    SPECIALIST_EXPERIMENT: replace(
+        LENS_DUAL_F2_CONFIG, model_name=SPECIALIST_MODEL, checkpoint_monitor=DR01_AUC_MONITOR,
+        local_loss_weight=0, batch_size=16, num_epochs=60, warmup_epochs=3, early_stopping_patience=8,
+        num_workers=6, prefetch_factor=2,
+    ),
 }
 NAMED_CONFIGS = {
     **{f"{name}_binary": config for name, config in IMAGENET_CONFIGS.items()},
@@ -135,6 +168,11 @@ NAMED_CONFIGS = {
         **REFERENCE_SETTINGS, model_name="convnext_tiny", learning_rate=1e-4, training_mode=TINY_PARTIAL,
     ),
 }
+DETAIL_DR01_CONFIG = replace(
+    LENS_TINY_CONFIG, model_name=DETAIL_DR01, image_size=768, preprocessed=True,
+    batch_size=16, require_bf16=True, warmup_epochs=3, checkpoint_monitor=DR01_AUC_MONITOR,
+    num_workers=6, prefetch_factor=2, persistent_workers=True,
+)
 EXPERIMENT_CONFIGS = {
     **{
         name: TrainingConfig(**REFERENCE_SETTINGS, **BASE_SETTINGS, **settings)
@@ -142,4 +180,20 @@ EXPERIMENT_CONFIGS = {
     },
     **NAMED_CONFIGS,
     **FIVE_CLASS_CONFIGS,
+    DETAIL_DR01: DETAIL_DR01_CONFIG,
+    DETAIL_FINETUNE: replace(
+        DETAIL_DR01_CONFIG, model_name=DETAIL_FINETUNE, training_mode="head_then_finetune",
+        num_epochs=40, warmup_epochs=0, classifier_learning_rate=1e-4, backbone_last_stage_learning_rate=1e-5,
+    ),
+    DETAIL_FINETUNE_1024: replace(
+        DETAIL_DR01_CONFIG, model_name=DETAIL_FINETUNE_1024, training_mode="full_local_finetune",
+        image_size=1024, batch_size=8, num_epochs=40,
+        learning_rate=1e-4, classifier_learning_rate=1e-4, backbone_last_stage_learning_rate=3e-5,
+    ),
+    DETAIL_MULTITASK_1024: replace(
+        DETAIL_DR01_CONFIG, model_name=DETAIL_MULTITASK_1024, training_mode="full_local_multitask",
+        image_size=1024, batch_size=8, effective_batch_size=32, num_epochs=40,
+        learning_rate=1e-4, classifier_learning_rate=3e-5, backbone_last_stage_learning_rate=1e-5,
+        weight_decay=1e-4, early_stopping_patience=8, use_scheduler=True,
+    ),
 }

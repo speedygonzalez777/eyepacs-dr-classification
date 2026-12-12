@@ -13,6 +13,17 @@ LENS_VARIANTS = {
 }
 
 
+def pointwise_layers(channels: int, hidden: int) -> nn.Sequential:
+    return nn.Sequential(
+        nn.BatchNorm2d(channels),
+        nn.Conv2d(channels, hidden, 1, bias=False),
+        nn.BatchNorm2d(hidden),
+        nn.GELU(),
+        nn.Conv2d(hidden, channels, 1, bias=False),
+        nn.BatchNorm2d(channels),
+    )
+
+
 class ProgressiveStem(nn.Sequential):
     def __init__(self, channels: int):
         super().__init__(
@@ -42,14 +53,7 @@ class LENSBlock(nn.Module):
                       groups=branch_channels, bias=False)
             for k in kernel_sizes
         )
-        self.pointwise = nn.Sequential(
-            nn.BatchNorm2d(channels),
-            nn.Conv2d(channels, hidden, 1, bias=False),
-            nn.BatchNorm2d(hidden),
-            nn.GELU(),
-            nn.Conv2d(hidden, channels, 1, bias=False),
-            nn.BatchNorm2d(channels),
-        )
+        self.pointwise = pointwise_layers(channels, hidden)
         self.drop_path = StochasticDepth(drop_path, mode="row")
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -87,15 +91,10 @@ class NestedSpatialFusion(nn.Module):
         return torch.cat(pooled, dim=1)
 
 
-class LENSNet(nn.Module):
-    def __init__(self, variant: str, *, kernel_sizes: Sequence[int] = (3, 7),
-                 expansion_ratio: float = 3, nested_fusion: bool = True,
-                 spatial_attention: bool = True, dropout: float = 0.2, drop_path: float = 0.05):
+class LENSBackbone(nn.Module):
+    def __init__(self, widths, depths, stem, make_block, make_fusion, *, dropout, drop_path):
         super().__init__()
-        if not nested_fusion and spatial_attention:
-            raise ValueError("Spatial attention requires nested fusion.")
-        widths, depths = LENS_VARIANTS[variant]
-        self.stem = ProgressiveStem(widths[0])
+        self.stem = stem
         self.downsamples = nn.ModuleList([nn.Identity()] + [
             nn.Sequential(nn.Conv2d(source, target, 2, stride=2, bias=False), nn.BatchNorm2d(target))
             for source, target in zip(widths, widths[1:])
@@ -103,11 +102,11 @@ class LENSNet(nn.Module):
         rates = iter(drop_path * i / (sum(depths) - 1) for i in range(sum(depths)))
         self.stages = nn.ModuleList(
             nn.Sequential(*(
-                LENSBlock(width, kernel_sizes, expansion_ratio, next(rates)) for _ in range(depth)
+                make_block(stage, width, index == depth - 1, next(rates)) for index in range(depth)
             ))
-            for width, depth in zip(widths, depths, strict=True)
+            for stage, (width, depth) in enumerate(zip(widths, depths, strict=True))
         )
-        self.fusion = NestedSpatialFusion(widths, spatial_attention) if nested_fusion else None
+        self.fusion = make_fusion()
         self.classifier = nn.Sequential(
             nn.Linear(self.fusion.out_features if self.fusion else widths[-1], 192),
             nn.LayerNorm(192),
@@ -116,12 +115,35 @@ class LENSNet(nn.Module):
             nn.Linear(192, 5),
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def _pooled_features(self, x: torch.Tensor) -> torch.Tensor:
         x = self.stem(x)
         features = []
         for downsample, stage in zip(self.downsamples, self.stages, strict=True):
             x = stage(downsample(x))
             if self.fusion is not None:
                 features.append(x)
-        pooled = self.fusion(features) if self.fusion is not None else x.mean(dim=(2, 3))
-        return self.classifier(pooled)
+        return self.fusion(features) if self.fusion is not None else x.mean(dim=(2, 3))
+
+    def forward_embedding(self, x: torch.Tensor) -> torch.Tensor:
+        pooled = self._pooled_features(x)
+        for index in range(len(self.classifier) - 1):
+            pooled = self.classifier[index](pooled)
+        return pooled
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.classifier(self._pooled_features(x))
+
+
+class LENSNet(LENSBackbone):
+    def __init__(self, variant: str, *, kernel_sizes: Sequence[int] = (3, 7),
+                 expansion_ratio: float = 3, nested_fusion: bool = True,
+                 spatial_attention: bool = True, dropout: float = 0.2, drop_path: float = 0.05):
+        if not nested_fusion and spatial_attention:
+            raise ValueError("Spatial attention requires nested fusion.")
+        widths, depths = LENS_VARIANTS[variant]
+        super().__init__(
+            widths, depths, ProgressiveStem(widths[0]),
+            lambda stage, width, last, rate: LENSBlock(width, kernel_sizes, expansion_ratio, rate),
+            lambda: NestedSpatialFusion(widths, spatial_attention) if nested_fusion else None,
+            dropout=dropout, drop_path=drop_path,
+        )

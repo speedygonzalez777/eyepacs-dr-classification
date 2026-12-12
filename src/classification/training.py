@@ -1,3 +1,4 @@
+from itertools import islice
 from pathlib import Path
 import random
 
@@ -7,10 +8,17 @@ import pandas as pd
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
-from tqdm import tqdm
+from src.classification.training_progress import TrainingProgress
 
 from src.classification.dataset import EyePACSDataset
+from src.classification.detail_data import DetailAugmentation, DetailEyePACSDataset, transfer_detail_inputs
+from src.classification.detail_dr01 import DETAIL_EXPERIMENTS, DETAIL_FINETUNE_1024, DetailDR01Loss
 from src.classification.distillation import GradeDistillationLoss
+from src.classification.dr01_specialist import DR01SpecialistLoss, SPECIALIST_MODEL
+from src.classification.dual_data import (
+    DualEyePACSDataset, SpecialistEyePACSDataset, detail_cache, specialist_normalization, transfer_specialist_inputs,
+)
+from src.classification.dual_loss import DualGradeLoss
 from src.eyepacs_paths import PREPROCESSED_ROOT
 from src.classification.numerical_checks import BatchChecks
 from src.classification.architectures import TIMM_MODELS, create_model
@@ -81,17 +89,44 @@ def create_dataloader(
     images_dir: Path = IMAGES_DIR,
     include_names: bool = False,
     use_grade_labels: bool = False,
+    frozen_val_logits: dict[str, torch.Tensor] | None = None,
+    detail_augmentation: DetailAugmentation | None = None,
 ) -> DataLoader:
     is_training = split == "train"
-    dataset = EyePACSDataset(
-        labels_df=labels_df.loc[labels_df["split"] == split],
+    rows = labels_df.loc[labels_df["split"] == split]
+    detail = config.model_name in DETAIL_EXPERIMENTS
+    prepared = None if detail else prepared_image_directory(config)
+    dataset_class, options = EyePACSDataset, {}
+    if frozen_val_logits is not None and (
+        split != "val" or config.model_name != SPECIALIST_MODEL or config.lens_detail_size is None
+    ):
+        raise ValueError("Frozen logits are only supported on specialist validation.")
+    if detail:
+        expected_size = 1024 if config.model_name == DETAIL_FINETUNE_1024 else 768
+        if config.image_size != expected_size or not config.preprocessed or config.preprocessing != "crop_clahe_resize":
+            raise ValueError(f"{config.model_name} requires the CLAHE cache at {expected_size} pixels.")
+        dataset_class, options = DetailEyePACSDataset, {"augmentation": detail_augmentation}
+    elif config.lens_detail_size is not None:
+        if prepared is None or config.preprocessing != "crop_clahe_resize" or not use_grade_labels:
+            raise ValueError("Dual inputs require the CLAHE cache and grade labels.")
+        if split != "test":
+            missing = set(rows.image) - {path.stem for path in detail_cache(config.lens_detail_size).glob("*.png")}
+            if missing:
+                raise FileNotFoundError(f"{len(missing)} detail inputs are missing for {split}. Run preprocess_lens_dual_images.py.")
+        dataset_class, options = DualEyePACSDataset, {"detail_size": config.lens_detail_size}
+        if config.model_name == SPECIALIST_MODEL:
+            dataset_class = SpecialistEyePACSDataset
+            options["frozen_logits"] = frozen_val_logits
+    dataset = dataset_class(
+        labels_df=rows,
         images_dir=images_dir,
         preprocessing=config.preprocessing,
         image_size=config.image_size,
         use_augmentations=is_training,
         include_names=include_names,
         use_grade_labels=use_grade_labels,
-        preprocessed_dir=prepared_image_directory(config),
+        preprocessed_dir=prepared,
+        **options,
     )
     # Keep data order and worker seeds independent of stochastic depth in the model.
     generator = None
@@ -108,7 +143,9 @@ def create_dataloader(
         generator=generator,
         worker_init_fn=configure_png_worker if config.preprocessed else None,
         prefetch_factor=config.prefetch_factor if config.num_workers else None,
-        persistent_workers=config.persistent_workers and config.num_workers > 0 and is_training,
+        persistent_workers=config.persistent_workers and config.num_workers > 0 and (
+            is_training or detail or config.lens_detail_size is not None
+        ),
     )
 
 
@@ -233,7 +270,7 @@ def create_optimizer(model: nn.Module, config: TrainingConfig) -> torch.optim.Op
         ], weight_decay=config.weight_decay)
 
     return torch.optim.AdamW(
-        model.parameters(),
+        (p for p in model.parameters() if p.requires_grad) if config.model_name == SPECIALIST_MODEL else model.parameters(),
         lr=config.learning_rate,
         weight_decay=config.weight_decay,
     )
@@ -278,6 +315,16 @@ def calculate_binary_metrics(
     return metrics
 
 
+def _weighted_batches(loader, steps, class_weights):
+    iterator = iter(loader)
+    while group := list(islice(iterator, steps)):
+        masses = [class_weights[batch[1]].sum().item() for batch in group]
+        samples = sum(len(batch[1]) for batch in group)
+        total_mass = sum(masses)
+        for batch, mass in zip(group, masses, strict=True):
+            yield batch, mass, mass * samples / (total_mass * len(batch[1]))
+
+
 def train_one_epoch(
     model: nn.Module,
     train_loader: DataLoader,
@@ -294,24 +341,44 @@ def train_one_epoch(
     total_samples = 0
     group_samples = 0
     nominal_batch = train_loader.batch_size * accumulation_steps if accumulation_steps > 1 else None
-    distilling = isinstance(criterion, GradeDistillationLoss)
+    dual = isinstance(criterion, DualGradeLoss)
+    detail = isinstance(criterion, DetailDR01Loss)
+    specialist = isinstance(criterion, DR01SpecialistLoss) and not detail
+    normalization = specialist_normalization(train_loader, device) if specialist else None
+    if detail:
+        normalization = (train_loader.dataset.mean.to(device), train_loader.dataset.std.to(device))
+    teacher = criterion.distillation if dual else criterion if isinstance(criterion, GradeDistillationLoss) else None
+    component_names = criterion.component_names if detail or dual or teacher is not None else ()
     component_sums = (
-        torch.zeros(len(criterion.component_names), device=device, dtype=torch.float64) if distilling else None
+        torch.zeros(len(component_names), device=device, dtype=torch.float64) if component_names else None
     )
+    weight_sum = 0.0
 
-    progress_bar = tqdm(train_loader, desc="Training", leave=False)
-
-    for batch_index, batch in enumerate(progress_bar, 1):
+    batches = _weighted_batches(train_loader, accumulation_steps, criterion.class_weights.cpu()) if dual else (
+        (batch, None, None) for batch in train_loader
+    )
+    progress = TrainingProgress(len(train_loader))
+    for batch_index, (batch, local_mass, local_scale) in enumerate(progress.track(batches), 1):
         images, labels = batch[:2]
         checks = None
-        images = images.to(device, non_blocking=True)
+        if detail:
+            images = transfer_detail_inputs(images, device, *normalization)
+            global_images = images[0]
+        elif specialist:
+            images = transfer_specialist_inputs(images, device, normalization)
+            global_images = images[0]
+        elif dual:
+            images = tuple(value.to(device, non_blocking=True) for value in images)
+            global_images = images[0]
+        else:
+            global_images = images.to(device, non_blocking=True)
         labels = labels.to(device, non_blocking=True)
         if diagnostic_log is not None:
             checks = BatchChecks(diagnostic_log, "train", epoch, batch_index, batch[2])
             if batch_index == 1:
                 checks.state("before_forward.parameters", model.named_parameters())
                 checks.batch_norm(model, "before_forward")
-            checks.tensor("input.images", images, per_image=True)
+            checks.tensor("input.images", global_images, per_image=True)
             checks.tensor("input.labels", labels, per_image=True)
 
         if (batch_index - 1) % accumulation_steps == 0:
@@ -319,26 +386,44 @@ def train_one_epoch(
 
         with torch.amp.autocast(device_type=device.type, enabled=device.type == "cuda", dtype=amp_dtype):
             # Release the teacher's transient activations before building the student graph.
-            if distilling:
-                soft_targets = criterion.teacher_logits(images)
-            logits = model(images).squeeze(1)
+            soft_targets = teacher.teacher_logits(global_images) if teacher is not None else None
+            heads = model.forward_heads(*images) if dual else None
+            if detail:
+                logits = model(*images).squeeze(1)
+            elif specialist:
+                logits = model.training_margin(*images)
+            else:
+                logits = heads.final if dual else model(global_images).squeeze(1)
             if checks:
                 checks.batch_norm(model)
                 checks.tensor("forward.logits", logits, per_image=True)
             if isinstance(criterion, nn.CrossEntropyLoss):
                 # Keep the CE log-softmax in FP32 even when the head returns BF16.
                 logits = logits.float()
-            if distilling:
+            if dual:
+                loss, *components = criterion(logits, heads.local_logits, labels, soft_targets)
+                scaled_loss = loss + criterion.local_weight * (local_scale - 1) * components[-1]
+                weight_sum += local_mass
+            elif detail:
+                loss, components = criterion(logits, labels)
+            elif teacher is not None:
                 loss, *components = criterion(logits, labels, soft_targets)
-                component_sums.add_(torch.stack([value.detach() for value in components]), alpha=images.size(0))
             else:
-                loss = criterion(logits, labels)
+                loss = criterion(logits, labels.float() if specialist else labels)
             if checks:
                 checks.tensor("forward.loss", loss)
 
-        batch_size = images.size(0)
+        batch_size = global_images.size(0)
+        if component_names:
+            values = torch.stack([value.detach() for value in components]).double()
+            if dual:
+                component_sums[:-1].add_(values[:-1], alpha=batch_size)
+                component_sums[-1].add_(values[-1], alpha=local_mass)
+            else:
+                component_sums.add_(values, alpha=batch_size)
         group_samples += batch_size
-        scaler.scale(loss * (batch_size / nominal_batch) if nominal_batch else loss).backward()
+        backward_loss = scaled_loss if dual else loss
+        scaler.scale(backward_loss * (batch_size / nominal_batch) if nominal_batch else backward_loss).backward()
         if batch_index % accumulation_steps == 0 or batch_index == len(train_loader):
             if checks:
                 scaler.unscale_(optimizer)
@@ -358,12 +443,16 @@ def train_one_epoch(
 
         total_loss += loss.item() * batch_size
         total_samples += batch_size
-        progress_bar.set_postfix(train_loss=f"{total_loss / total_samples:.4f}")
+        progress.update(total_loss / total_samples)
 
     mean_loss = total_loss / total_samples
-    if distilling:
+    if component_names:
         means = (component_sums / total_samples).tolist()
-        return {**dict(zip(criterion.component_names, means, strict=True)), "train_total_loss": mean_loss}
+        if dual:
+            means[-1] *= total_samples / weight_sum
+        scores = dict(zip(component_names, means, strict=True))
+        scores["train_total_loss"] = criterion.total_from_means(scores) if dual else mean_loss
+        return scores
     return mean_loss
 
 

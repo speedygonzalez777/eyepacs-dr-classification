@@ -1,4 +1,6 @@
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,11 +13,12 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, TensorDataset
 
-from src.classification.checkpoint_selection import F2_MONITOR, GRADE_CE_MONITOR, TUNED_THRESHOLD
+from src.classification import grade_resume, train_convnext_tiny_5class as training
+from src.classification.checkpoint_selection import F2_MONITOR, GRADE_CE_MONITOR, MACRO_F1_MONITOR, TUNED_THRESHOLD
 from src.classification.distillation import GradeDistillationLoss
 from src.classification.evaluation import verify_checkpoint
 from src.classification.lens_losses import LENSGradeLoss
-from src.classification.presets import FIVE_CLASS_CONFIGS
+from src.classification.presets import FIVE_CLASS_CONFIGS, LENS_V2_KD_EXPERIMENT, LENS_V2_KD_SNAPSHOT_EPOCHS
 from src.classification.saved_run import evaluate_saved_run
 from src.classification.training import train_one_epoch
 
@@ -85,6 +88,78 @@ class DistillationTest(unittest.TestCase):
         ordinal = FIVE_CLASS_CONFIGS["lens_tiny_5class_kd_ordinal_f2"]
         self.assertEqual(ordinal.ordinal_loss_weight, .1)
         self.assertEqual(replace(ordinal, ordinal_loss_weight=0), distillation)
+
+    def test_v2_kd_changes_only_the_reference_objective_and_adds_fixed_snapshots(self):
+        baseline = FIVE_CLASS_CONFIGS["lens_v2_tiny_5class"]
+        new = FIVE_CLASS_CONFIGS[LENS_V2_KD_EXPERIMENT]
+        reference = FIVE_CLASS_CONFIGS["lens_tiny_5class_kd_f2"]
+        self.assertEqual(new, replace(baseline, kd_teacher_run=reference.kd_teacher_run,
+                                      kd_temperature=reference.kd_temperature, kd_weight=reference.kd_weight))
+        self.assertEqual((new.batch_size, new.effective_batch_size, new.checkpoint_monitor), (16, 32, MACRO_F1_MONITOR))
+        self.assertEqual(LENS_V2_KD_SNAPSHOT_EPOCHS, (20, 40, 60))
+
+    def test_v2_kd_rejects_an_unpinned_teacher_checkpoint(self):
+        with TemporaryDirectory() as work:
+            directory = Path(work)
+            metadata = {
+                "training": {"model_name": "convnext_tiny", "training_mode": "full_finetune",
+                             "preprocessing": "crop_clahe_resize", "image_size": 512, "batch_size": 15,
+                             "classifier_dropout": .3},
+                "target": "level", "classes": list(range(5)),
+                "data": {"dataset": "clean_dataset", "split_sha256": "audit"},
+            }
+            (directory / "config.json").write_text(json.dumps(metadata), encoding="utf-8")
+            (directory / "best_model.pt").write_bytes(b"unexpected checkpoint")
+            config = replace(FIVE_CLASS_CONFIGS[LENS_V2_KD_EXPERIMENT], kd_teacher_run=str(directory))
+            with patch.object(training.torch, "load") as deserialize:
+                with self.assertRaisesRegex(ValueError, "pinned ConvNeXt-Tiny"):
+                    training.load_distillation_teacher(config, "clean_dataset", "audit", torch.device("cpu"))
+                deserialize.assert_not_called()
+
+    def test_v2_kd_snapshot_is_repaired_and_survives_later_epochs(self):
+        experiment = LENS_V2_KD_EXPERIMENT
+        config = replace(FIVE_CLASS_CONFIGS[experiment], num_epochs=3, require_bf16=False, num_workers=0)
+        dataset = TensorDataset(torch.linspace(-1, 1, 140).view(35, 4), torch.arange(35) % 5)
+        manifest = pd.DataFrame({"split": ["train", "val"], "level": [0, 0]})
+
+        def fake_loader(_rows, split, config, **kwargs):
+            return DataLoader(dataset, batch_size=config.batch_size, shuffle=split == "train",
+                              generator=torch.Generator().manual_seed(config.dataloader_seed))
+
+        def fake_teacher(*args):
+            return GradeDistillationLoss(nn.Linear(4, 5), config.kd_temperature, config.kd_weight), {"epoch": 4}
+
+        with (TemporaryDirectory() as work, redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()),
+              patch.object(training, "read_dataset", return_value=(manifest, "audit")),
+              patch.object(training, "create_dataloader", side_effect=fake_loader),
+              patch.object(training, "create_grade_model", side_effect=lambda *a, **k: nn.Linear(4, 5)),
+              patch.object(training, "load_distillation_teacher", side_effect=fake_teacher),
+              patch.object(training, "LENS_V2_KD_SNAPSHOT_EPOCHS", (1, 3)),
+              patch.object(training.torch.cuda, "is_available", return_value=False)):
+            full, continued = (Path(work) / name for name in ("full", "continued"))
+            training.run_five_class(full, experiment, config=config)
+            with patch.object(grade_resume, "publish_snapshot", side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    training.run_five_class(continued, experiment, config=config)
+            self.assertFalse((continued / "epoch_01.pt").exists())
+            self.assertTrue(grade_resume.load_committed_epoch(continued)["snapshot"])
+            training.run_five_class(continued, resume=True)
+            self.assertIn("Train CE:", stdout.getvalue())
+            self.assertIn(" | Train KD:", stdout.getvalue())
+            self.assertNotIn("Saved epoch_02.pt", stdout.getvalue())
+            self.assertEqual(sorted(p.name for p in continued.glob("epoch_*.pt")), ["epoch_01.pt", "epoch_03.pt"])
+            history = pd.read_csv(continued / "history.csv", float_precision="round_trip")
+            pd.testing.assert_frame_equal(history, pd.read_csv(full / "history.csv", float_precision="round_trip"))
+            self.assertTrue(history.train_5class_ce.equals(history.train_ce_loss))
+            for epoch in (1, 3):
+                first, second = [torch.load(root / f"epoch_{epoch:02d}.pt", weights_only=True) for root in (full, continued)]
+                self.assertEqual(second["epoch"], epoch)
+                self.assertNotIn("optimizer_state_dict", second)
+                for key, tensor in first["model_state_dict"].items():
+                    torch.testing.assert_close(tensor, second["model_state_dict"][key], rtol=0, atol=0)
+            with patch.object(grade_resume, "save_checkpoint") as save:
+                grade_resume.repair_epoch(continued, grade_resume.load_committed_epoch(continued))
+                save.assert_not_called()
 
     def test_saved_standalone_student_can_select_the_distinct_f2_and_ce_epochs(self):
         experiment = "lens_tiny_5class_kd_f2"
