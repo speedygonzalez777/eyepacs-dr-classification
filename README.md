@@ -319,6 +319,65 @@ are limited to 20 and must divide the effective batch size.
 The [first LENS-Tiny validation analysis](docs/classification/lens_tiny_f2_validation.md)
 compares its saved checkpoint with ConvNeXt checkpoints on the same fold.
 
+#### LensNet V2 and the V1 capacity control
+
+Run the V2 preset first, then the V1 control with the same stage widths, depths and expansion ratios.
+
+```powershell
+python scripts/train_transfer_learning.py --experiment lens_v2_tiny_5class
+python scripts/train_transfer_learning.py --experiment lens_v1_capacity_matched_5class
+```
+
+The [LensNet generations audit](docs/classification/lensnet_generations/README.md) includes the complete resumed Capacity Matched run, validation metrics, frozen probes and fusion interventions.
+
+Both presets use the `clean_dataset` CLAHE cache at 512 pixels, native CUDA BF16, unweighted five-grade CE,
+and AdamW at `3e-4` with weight decay `1e-4`. The physical batch is 16 and two batches form each effective batch
+of 32. The schedule uses 10 linear warmup epochs and cosine decay over at most 120 epochs. Validation macro F1
+controls early stopping with a patience of 12 and a minimum improvement of `0.001` after warmup.
+
+Each run saves `history.csv`, the best macro F1 and validation CE models, and the secondary tuned F2 model.
+Resume from the most recent committed epoch, including the optimizer, scheduler and early-stopping state,
+using the directory printed by the training command.
+
+```powershell
+python scripts/train_transfer_learning.py --resume <run-directory>
+```
+
+#### LensNet V2 knowledge distillation
+
+```powershell
+python scripts/train_transfer_learning.py --experiment lens_v2_tiny_5class_kd
+```
+
+This preset keeps the V2 CE architecture and training settings. It uses the frozen ConvNeXt-Tiny CLAHE teacher from run
+`20261204T175843Z-2f30a63e`, epoch 4, with the same temperature-3 objective as Tiny KD F2. The teacher and randomly
+initialized student receive the same augmented input. The loader verifies the teacher's SHA-256, epoch, split,
+preprocessing and strict weight loading before training or resume.
+
+The physical batch stays at 16 with two batches per optimizer update. Across three repetitions of a 384-image benchmark
+on an RTX 4070 Ti SUPER, KD at batch 16 reached a median of 140 images/s and a peak of 4,482 MiB reserved.
+V2 CE at batch 16 reached 155 images/s and 4,272 MiB. KD at batch 8 reached 134 images/s and 2,418 MiB.
+These timings exclude the first 64 warmup images.
+
+Runs write to `results/classification/knowledge_distillation/lens_v2_tiny/lens_v2_tiny_5class_kd/<run_id>/`.
+The shared console uses the Tiny KD format. The CSV stores `train_ce_loss`, `train_kd_loss` and `train_total_loss`.
+`train_5class_ce` is the student's unweighted CE, and `val_5class_ce` is computed by evaluating the student.
+Macro F1 drives early stopping. The usual best Macro F1, CE and tuned F2 checkpoints remain available.
+If reached, epochs 20, 40 and 60 also publish `epoch_20.pt`, `epoch_40.pt` and `epoch_60.pt`. The snapshots contain
+the student, epoch metrics and teacher provenance. Resume uses the run's `last_checkpoint.pt`.
+
+To compare S1–S4 and the pre-classifier embedding when those snapshots are available, extract the frozen train and
+validation features and fit the same train-only PCA48 probes used in the audit. The comparison records the actual
+checkpoint epochs and hashes. The archived V2 CE controls are from epochs 39, 51 and 60, and the V1 KD control is
+from epoch 64.
+
+```powershell
+python -B scripts/audit_lens_generations.py v2_39 v2_51 v2_60 kd --v2-kd-run <run-directory>
+python -B scripts/report_lens_generations.py --v2-kd-run <run-directory>
+```
+
+The comparison CSV goes to `runs/lensnet-generations/comparisons/<run_id>/probe_comparison.csv`.
+
 #### LENS-Tiny knowledge distillation
 
 `python scripts/train_transfer_learning.py --experiment lens_tiny_5class_kd_f2 --preprocessed`
@@ -341,65 +400,6 @@ own epoch. Saved-run evaluation defaults to the F2 checkpoint and accepts
 `lens_tiny_5class_kd_ordinal_f2` adds the ordinal BCE with weight 0.1 to this
 objective and records its unweighted value separately as `train_ordinal_loss`.
 
-The DR0/DR1 analysis uses the logit difference for these two grades among cases
-labeled DR0 or DR1. Validation thresholds for minimum DR0 specificity of 90%
-and 95% are recorded with the selected checkpoint. Saved-run evaluation applies
-those thresholds and reports the realized test specificity and DR1 recall.
-Five-grade errors DR0→DR1 and DR1→DR0 use the five-way argmax, with each rate
-divided by the number of cases of its true grade.
-
-### Reuse prepared 512-pixel images
-
-Build or verify both lossless PNG variants from the original EyePACS images.
-
-```powershell
-$env:EYEPACS_DATASET_ROOT = 'F:\ZPB\dataset\original'
-python scripts/preprocess_classifier_images.py --workers 4
-```
-
-The PNGs live in the sibling `dataset/preprocessed/` directory, with names
-`crop_clahe_resize_512/<image>.png` and `crop_resize_512/<image>.png`.
-All three dataset rosters share these files. Use `--preprocessed` for PNG
-input. Training applies the same augmentations and normalization after decoding.
-Use `--no-clahe` to select the second variant in a new ImageNet experiment.
-Without `--preprocessed`, training computes preprocessing from the JPEGs.
-Evaluation uses the input mode recorded in the run configuration. PNG runs use
-three workers, one prefetched batch per worker and pinned memory. Training
-workers stay alive between epochs, while validation workers are released.
-
-```powershell
-python scripts/train_transfer_learning.py --experiment convnextv2_pico_5class --dataset clean_dataset --preprocessed
-```
-
-### Dataset selection for named transfer-learning experiments
-
-| Roster | Train | Validation | Test |
-| --- | ---: | ---: | ---: |
-| `original` | 24,588 | 5,268 | 5,270 |
-| `eyeq_automorph` | 20,761 | 4,497 | 4,494 |
-| `clean_dataset` | 21,250 | 4,626 | 4,608 |
-
-Use e.g. `--experiment convnext_tiny_5class_no_clahe --dataset eyeq_automorph`. The selector controls image membership for all three splits. Images use the existing experiment loader and preprocessing. For Micha??s physically cropped/resized dataset, see [Cleaned Dataset](#cleaned-dataset). Omitting the selector retains the previous experiment defaults. Saved runs record the selected manifest and its SHA-256.
-
-The EyeQ + AutoMorph roster keeps Good and Usable images in original roster order. To rebuild it from the recorded quality scores, run `python scripts/prepare_automorph_cleaned.py`. The complete [quality table](metadata/automorph/qualityLabels.csv) includes rejected images, source, probabilities and preprocessing. Source EyeQ labels and their attribution are in [metadata/eyeq](metadata/eyeq/README.md).
-
-The retired experiments `convnext_tiny_5class_no_clahe_cleaned` and `convnext_tiny_5class_no_clahe_cleaned_full` filtered only training (22,937 and 20,761 images respectively). Both retained 5,268 validation and 5,270 test images. Their exact manifests are Git blobs at `cee754f9ea0ae0196d3a30f04b92f09a0138aee8:manifests/<experiment>/split.csv`. The evaluator checks the historical checksum, using the run-local split when available or reading the pinned Git object when needed.
-
-## Test saved classifiers
-
-```powershell
-python scripts/train_transfer_learning.py --evaluate-test path/to/run
-```
-
-The evaluator checks the saved configuration, manifest, selected history row and checkpoint. The original and train-only protocols use 5,270 test images. Full filtering uses the test cohort of the recorded dataset. Named ConvNeXt-Tiny runs require native CUDA BF16. For five grades the result includes cross-entropy, accuracy, macro-F1, metrics for each grade, the five-grade confusion matrix and binary DR metrics. The legacy `pr_auc` columns report average precision. The command creates a new `test_results.csv` and rejects an existing result file.
-
-See the [classification experiment inventory](docs/classification/classification_experiments.csv) for the status, selected checkpoint and available metrics of the historical runs.
-
-## TensorBoard
-
-TensorBoard logs are written under each run output directory:
-
-```text
 #### LENS-Dual-Tiny
 
 LENS-Dual-Tiny pairs the original 512-pixel global branch with a 768-pixel
@@ -485,13 +485,13 @@ exceeds it. Use `--evaluate-validation RUN_DIR` with
 to select the other checkpoints. The specialist checkpoints include the frozen
 weights and can be evaluated without the source run.
 
-results/classification/transfer_learning/<architecture>/<variant>/tensorboard/
-```
+The DR0/DR1 analysis uses the logit difference for these two grades among cases
+labeled DR0 or DR1. Validation thresholds for minimum DR0 specificity of 90%
+and 95% are recorded with the selected checkpoint. Saved-run evaluation applies
+those thresholds and reports the realized test specificity and DR1 recall.
+Five-grade errors DR0→DR1 and DR1→DR0 use the five-way argmax, with each rate
+divided by the number of cases of its true grade.
 
-Start TensorBoard from the project root:
-
-```powershell
-tensorboard --logdir results/classification
 #### Standalone Detail DR0/DR1
 
 `lens_detail_dr01` trains the Detail Encoder and gated attention, max and mean
@@ -635,6 +635,65 @@ Load the fitted thresholds and selected checkpoint with
 global epoch-72 KD model supplies both the first decision and the highest
 DR2–DR4 logit for escalated cases.
 
+### Reuse prepared 512-pixel images
+
+Build or verify both lossless PNG variants from the original EyePACS images.
+
+```powershell
+$env:EYEPACS_DATASET_ROOT = 'F:\ZPB\dataset\original'
+python scripts/preprocess_classifier_images.py --workers 4
+```
+
+The PNGs live in the sibling `dataset/preprocessed/` directory, with names
+`crop_clahe_resize_512/<image>.png` and `crop_resize_512/<image>.png`.
+All three dataset rosters share these files. Use `--preprocessed` for PNG
+input. Training applies the same augmentations and normalization after decoding.
+Use `--no-clahe` to select the second variant in a new ImageNet experiment.
+Without `--preprocessed`, training computes preprocessing from the JPEGs.
+Evaluation uses the input mode recorded in the run configuration. PNG runs use
+three workers, one prefetched batch per worker and pinned memory. Training
+workers stay alive between epochs, while validation workers are released.
+
+```powershell
+python scripts/train_transfer_learning.py --experiment convnextv2_pico_5class --dataset clean_dataset --preprocessed
+```
+
+### Dataset selection for named transfer-learning experiments
+
+| Roster | Train | Validation | Test |
+| --- | ---: | ---: | ---: |
+| `original` | 24,588 | 5,268 | 5,270 |
+| `eyeq_automorph` | 20,761 | 4,497 | 4,494 |
+| `clean_dataset` | 21,250 | 4,626 | 4,608 |
+
+Use e.g. `--experiment convnext_tiny_5class_no_clahe --dataset eyeq_automorph`. The selector controls image membership for all three splits. Images use the existing experiment loader and preprocessing. For Micha??s physically cropped/resized dataset, see [Cleaned Dataset](#cleaned-dataset). Omitting the selector retains the previous experiment defaults. Saved runs record the selected manifest and its SHA-256.
+
+The EyeQ + AutoMorph roster keeps Good and Usable images in original roster order. To rebuild it from the recorded quality scores, run `python scripts/prepare_automorph_cleaned.py`. The complete [quality table](metadata/automorph/qualityLabels.csv) includes rejected images, source, probabilities and preprocessing. Source EyeQ labels and their attribution are in [metadata/eyeq](metadata/eyeq/README.md).
+
+The retired experiments `convnext_tiny_5class_no_clahe_cleaned` and `convnext_tiny_5class_no_clahe_cleaned_full` filtered only training (22,937 and 20,761 images respectively). Both retained 5,268 validation and 5,270 test images. Their exact manifests are Git blobs at `cee754f9ea0ae0196d3a30f04b92f09a0138aee8:manifests/<experiment>/split.csv`. The evaluator checks the historical checksum, using the run-local split when available or reading the pinned Git object when needed.
+
+## Test saved classifiers
+
+```powershell
+python scripts/train_transfer_learning.py --evaluate-test path/to/run
+```
+
+The evaluator checks the saved configuration, manifest, selected history row and checkpoint. The original and train-only protocols use 5,270 test images. Full filtering uses the test cohort of the recorded dataset. Named ConvNeXt-Tiny runs require native CUDA BF16. For five grades the result includes cross-entropy, accuracy, macro-F1, metrics for each grade, the five-grade confusion matrix and binary DR metrics. The legacy `pr_auc` columns report average precision. The command creates a new `test_results.csv` and rejects an existing result file.
+
+See the [classification experiment inventory](docs/classification/classification_experiments.csv) for the status, selected checkpoint and available metrics of the historical runs.
+
+## TensorBoard
+
+TensorBoard logs are written under each run output directory:
+
+```text
+results/classification/transfer_learning/<architecture>/<variant>/tensorboard/
+```
+
+Start TensorBoard from the project root:
+
+```powershell
+tensorboard --logdir results/classification
 ```
 
 Then open the URL printed by TensorBoard in your browser.

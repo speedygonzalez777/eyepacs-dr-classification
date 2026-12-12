@@ -1,0 +1,88 @@
+{
+  "architecture": {
+    "v2": {
+      "widths": [
+        64,
+        128,
+        288,
+        512
+      ],
+      "depths": [
+        2,
+        3,
+        8,
+        4
+      ],
+      "expansions": [
+        2,
+        2,
+        3,
+        3
+      ],
+      "depthwise_kernels": [
+        3,
+        5,
+        5
+      ],
+      "depthwise_dilations": [
+        1,
+        1,
+        2
+      ],
+      "stem_residual": true,
+      "se_stages": [
+        2,
+        3,
+        4
+      ],
+      "fusion": "adaptive_top_down",
+      "fusion_channels": 96
+    },
+    "capacity_matched": {
+      "widths": [
+        64,
+        128,
+        288,
+        512
+      ],
+      "depths": [
+        2,
+        3,
+        8,
+        4
+      ],
+      "expansions": [
+        2,
+        2,
+        3,
+        3
+      ],
+      "depthwise_kernels": [
+        3,
+        7
+      ],
+      "depthwise_dilations": [
+        1,
+        1
+      ],
+      "stem_residual": false,
+      "se_stages": [],
+      "fusion": "nested_spatial_pooling",
+      "fusion_channels": null
+    }
+  },
+  "experiment": {
+    "v2": "lens_v2_tiny_5class",
+    "capacity_matched": "lens_v1_capacity_matched_5class"
+  },
+  "run_id": {
+    "v2": "20261209T154709Z-57fbf6d5",
+    "capacity_matched": "20261209T203341Z-e072ec24"
+  },
+  "training": {
+    "model_name": {
+      "v2": "lens_v2_tiny",
+      "capacity_matched": "lens_v1_capacity_matched"
+    }
+  }
+}
