@@ -1,0 +1,138 @@
+{
+  "experiment": "lens_detail_dr01_finetune",
+  "run_id": "20261207T215446Z-3aca4c49",
+  "training": {
+    "model_name": "lens_detail_dr01_finetune",
+    "training_mode": "head_then_finetune",
+    "preprocessing": "crop_clahe_resize",
+    "image_size": 768,
+    "batch_size": 16,
+    "num_epochs": 40,
+    "learning_rate": 0.0003,
+    "classifier_learning_rate": 0.0001,
+    "backbone_last_stage_learning_rate": 1e-05,
+    "weight_decay": 0.0001,
+    "classifier_dropout": 0.2,
+    "early_stopping_patience": 8,
+    "min_delta_roc_auc": 0.001,
+    "random_seed": 42,
+    "num_workers": 6,
+    "pin_memory": true,
+    "preprocessed": true,
+    "prefetch_factor": 2,
+    "persistent_workers": true,
+    "dataloader_seed": 42,
+    "use_scheduler": true,
+    "min_delta_val_loss": 0.0,
+    "split_learning_rates": false,
+    "effective_batch_size": 32,
+    "warmup_epochs": 0,
+    "lens_kernel_sizes": [
+      3,
+      7
+    ],
+    "lens_expansion_ratio": 3,
+    "lens_nested_fusion": true,
+    "lens_spatial_attention": true,
+    "lens_drop_path": 0.05,
+    "ordinal_loss_weight": 0.0,
+    "dr01_loss_weight": 0.0,
+    "checkpoint_monitor": "val_dr01_roc_auc",
+    "min_delta_f2": 0.001,
+    "min_specificity": 0.9,
+    "require_bf16": true,
+    "kd_teacher_run": null,
+    "kd_temperature": 3.0,
+    "kd_weight": 0.5,
+    "lens_detail_size": null,
+    "local_loss_weight": 0.0,
+    "specialist_pos_weight": null,
+    "specialist_max_metric_drop": 0.01
+  },
+  "augmentation": {
+    "flip_probability": 0.5,
+    "rotation_probability": 0.5,
+    "rotation_degrees": 15.0,
+    "affine_probability": 0.5,
+    "min_scale": 0.95,
+    "max_scale": 1.03,
+    "translation_fraction": 0.02,
+    "brightness": 0.1,
+    "contrast": 0.15,
+    "saturation": 0.1,
+    "min_gamma": 0.9,
+    "max_gamma": 1.1
+  },
+  "data": {
+    "dataset": "clean_dataset",
+    "split_sha256": "eb1cff9611774ce6e66e8343d545b34fc2c17f93656bb10dad28b39aafb2e1ad",
+    "grade_counts": {
+      "train": [
+        15477,
+        1535
+      ],
+      "val": [
+        3381,
+        320
+      ]
+    }
+  },
+  "pos_weight": 3.175332546234131,
+  "target": "DR1",
+  "classes": [
+    0,
+    1
+  ],
+  "pretrained_weights": {
+    "experiment": "lens_dual_tiny_5class_f2",
+    "run_id": "dual-20261207T021419Z-baseline",
+    "filename": "best_macro_f1_model.pt",
+    "epoch": 56,
+    "sha256": "ee6699a9d147c4e2cc1817ba80830d06344736beba6c34f0eda0b0a265a6df1a",
+    "batch_size": 8,
+    "archived_metrics": {
+      "val_local_dr01_roc_auc": 0.8206410825199646,
+      "val_local_dr01_pr_auc": 0.49851393235689995,
+      "val_local_dr01_threshold_at_specificity_90": -1.28125,
+      "val_local_dr01_threshold_at_specificity_95": -0.4765625
+    }
+  },
+  "optimizer": "AdamW",
+  "scheduler": "constant_head_then_cosine",
+  "amp_dtype": "bfloat16",
+  "parameters": 1987426,
+  "trainable_parameters": 16513,
+  "selection": {
+    "auc": [
+      "best_model.pt",
+      "val_dr01_roc_auc"
+    ],
+    "ap": [
+      "best_pr_auc_model.pt",
+      "val_dr01_pr_auc"
+    ],
+    "f1": [
+      "best_f1_model.pt",
+      "val_dr01_tuned_f1"
+    ],
+    "f2": [
+      "best_tuned_f2_model.pt",
+      "val_binary_tuned_f2"
+    ],
+    "bce": [
+      "best_val_bce_model.pt",
+      "val_binary_bce"
+    ]
+  },
+  "stages": {
+    "head_epochs": 5,
+    "head_lr": 0.0003,
+    "finetune_encoder_mil_lr": 1e-05,
+    "finetune_head_lr": 0.0001
+  },
+  "reference_dr01_auc": {
+    "detail_from_scratch": 0.6278,
+    "lens_tiny_kd_epoch_72": 0.8146,
+    "dual_local_source": 0.8206410825199646
+  }
+}

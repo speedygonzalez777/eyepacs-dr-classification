@@ -1,0 +1,97 @@
+{
+  "experiment": "lens_dual_tiny_5class_f2",
+  "run_id": "dual-20261207T021419Z-baseline",
+  "training": {
+    "model_name": "lens_dual_tiny",
+    "training_mode": "from_scratch",
+    "preprocessing": "crop_clahe_resize",
+    "image_size": 512,
+    "batch_size": 8,
+    "num_epochs": 120,
+    "learning_rate": 0.0003,
+    "classifier_learning_rate": 0.0001,
+    "backbone_last_stage_learning_rate": 1e-05,
+    "weight_decay": 0.0001,
+    "classifier_dropout": 0.2,
+    "early_stopping_patience": 12,
+    "random_seed": 42,
+    "num_workers": 3,
+    "pin_memory": true,
+    "preprocessed": true,
+    "prefetch_factor": 1,
+    "persistent_workers": true,
+    "dataloader_seed": 42,
+    "use_scheduler": true,
+    "min_delta_val_loss": 0.0,
+    "split_learning_rates": false,
+    "effective_batch_size": 32,
+    "warmup_epochs": 5,
+    "lens_kernel_sizes": [
+      3,
+      7
+    ],
+    "lens_expansion_ratio": 3,
+    "lens_nested_fusion": true,
+    "lens_spatial_attention": true,
+    "lens_drop_path": 0.05,
+    "ordinal_loss_weight": 0.0,
+    "dr01_loss_weight": 0.0,
+    "checkpoint_monitor": "val_binary_tuned_f2",
+    "min_delta_f2": 0.001,
+    "min_specificity": 0.9,
+    "require_bf16": true,
+    "kd_teacher_run": null,
+    "kd_temperature": 3.0,
+    "kd_weight": 0.5,
+    "lens_detail_size": 768,
+    "local_loss_weight": 0.2
+  },
+  "classes": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "target": "level",
+  "pretrained_weights": null,
+  "optimizer": "AdamW",
+  "optimizer_param_groups": {
+    "all": {
+      "learning_rate": 0.0003,
+      "weight_decay": 0.0001
+    }
+  },
+  "loss": "DualGradeLoss",
+  "scheduler": "warmup_cosine",
+  "amp_dtype": "bfloat16",
+  "cudnn_benchmark": false,
+  "checkpoint_monitor": "val_binary_tuned_f2",
+  "early_stopping_monitor": [
+    "val_binary_tuned_f2",
+    "val_5class_macro_f1"
+  ],
+  "min_delta_binary_bce": 0.0,
+  "binary_threshold": 0.5,
+  "data": {
+    "dataset": "clean_dataset",
+    "images_dir": "F:\\ZPB\\dataset\\original\\train",
+    "split_manifest": "manifest.csv",
+    "source_split": "manifests/clean_dataset/manifest.csv",
+    "split_sha256": "eb1cff9611774ce6e66e8343d545b34fc2c17f93656bb10dad28b39aafb2e1ad",
+    "augmentation_splits": [
+      "train"
+    ]
+  },
+  "min_delta_f2": 0.001,
+  "min_specificity": 0.9,
+  "secondary_checkpoint_monitor": "val_5class_ce",
+  "macro_checkpoint_monitor": "val_5class_macro_f1",
+  "local_class_weights": [
+    1.0,
+    3.0,
+    2.1536011695861816,
+    3.0,
+    3.0
+  ]
+}

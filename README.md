@@ -400,6 +400,91 @@ See the [classification experiment inventory](docs/classification/classification
 TensorBoard logs are written under each run output directory:
 
 ```text
+#### LENS-Dual-Tiny
+
+LENS-Dual-Tiny pairs the original 512-pixel global branch with a 768-pixel
+detail view. It processes nine overlapping 288-pixel patches in a single
+shared encoder call. Each patch embedding combines spatial average and
+maximum pooling from five stages. Gated attention, maximum and mean pooling
+produce the 256-dimensional local embedding. The local head provides
+image-level supervision. A zero-initialized residual head combines the
+local embedding and the original 192-dimensional global embedding.
+
+```powershell
+$env:EYEPACS_DATASET_ROOT = 'F:\ZPB\dataset\original'
+python scripts/preprocess_lens_dual_images.py --workers 8
+python scripts/train_transfer_learning.py --experiment lens_dual_tiny_5class_f2
+```
+
+The cache command builds only the `clean_dataset` training and validation
+images. It uses the original JPEGs to reproduce the crop and CLAHE and stores
+an alpha channel for pixel support before CLAHE. The two resolutions share
+geometric and photometric augmentation sampled once per image. The model
+masks a patch when its entire support is empty. The global 512-pixel
+cache supplies the other input. Append `--verify-only` to check cache
+identifiers and decode every local entry.
+
+The baseline trains from scratch in BF16 with physical batch 8 and four
+microbatches per 32-image optimizer update. `--local-loss-weight` controls
+the default auxiliary weight of 0.2. The optional
+`lens_dual_tiny_5class_kd_f2` preset passes only the global image to the
+frozen ConvNeXt-Tiny teacher described above.
+
+On an idle RTX 4070 Ti SUPER, batch 8 matched the throughput of batch 16
+while reducing peak PyTorch reserved memory from 8,922 to 4,656 MiB.
+
+Run `python scripts/benchmark_lens_dual.py --counts-only` for parameter and
+MAC counts. Run the same command without `--counts-only` on an idle GPU to
+compare BF16 latency and optimizer throughput. Those timings use resident
+synthetic tensors and exclude DataLoader and validation time.
+
+Validation logs full, global and local metrics in the same pass. The run
+saves `best_model.pt` by tuned F2, `best_val_ce_model.pt` by validation CE and
+`best_macro_f1_model.pt` by macro F1, each with its own validation metrics and
+decision threshold. Early stopping resets when either tuned F2 or macro F1
+improves by more than 0.001. After training, use
+`--evaluate-validation RUN_DIR --use-best-macro-f1 --save-attention` to replay
+that checkpoint on validation and save an NPZ with image names, patch boxes
+and attention weights. Omit the checkpoint flag for the F2 checkpoint or use
+`--use-best-val-ce` for the validation CE checkpoint.
+
+#### LENS-Dual-Tiny DR0/DR1 specialist
+
+`lens_dual_tiny_dr01_specialist` initializes its frozen global branch from
+epoch 72 of `lens_tiny_5class_kd_f2/20261206T162657Z-519f1bca/best_val_ce_model.pt`.
+The detail encoder, MIL pooling and scalar correction start from scratch.
+Training uses only true DR0 and DR1 images from the training split, with
+`pos_weight = sqrt(n_DR0 / n_DR1)` by default. Override it with
+`--specialist-pos-weight`. The specialist preset runs up to 60 epochs with
+three warmup epochs and patience of eight. It uses BF16, batch size 16 and
+two gradient accumulation steps. Six persistent workers prefetch two batches
+each in pinned memory. The loader decodes the existing caches as RGB and
+moves compact uint8 images to the GPU for normalization.
+
+Validation uses all five grades. At startup, the frozen global branch scores
+each validation image once with the deterministic 512 px preprocessing.
+Later validation epochs look up the logits by image ID in RAM and reuse
+the same local correction across fusion policies. Training recomputes
+global logits from each dynamically augmented input.
+
+The model returns five log probabilities from `forward(..., mode="soft")`
+or `mode="conditional"`. Conditional mode invokes the Detail Encoder only
+for images whose global argmax is DR0 or DR1. `mode="strict"` returns labels
+using that same routing and confines changed decisions to DR0/DR1.
+Conditional argmax can instead select an unchanged higher-grade probability
+after the DR0/DR1 mass is split. The validation report compares all three
+policies with the frozen baseline on identical images.
+
+Training stops on conditional DR0/DR1 ROC-AUC. It also stores independent
+best checkpoints for Macro F1, tuned F2 and unweighted conditional DR0/DR1
+BCE. The optional `recommended_model.pt` is the strongest DR0/DR1 ROC-AUC
+among epochs whose conditional Macro F1, QWK, binary ROC-AUC and tuned F2
+are within 0.01 of the frozen baseline and whose DR0/DR1 ROC-AUC equals or
+exceeds it. Use `--evaluate-validation RUN_DIR` with
+`--use-best-macro-f1` or `--specialist-checkpoint f2|dr01_bce|recommended`
+to select the other checkpoints. The specialist checkpoints include the frozen
+weights and can be evaluated without the source run.
+
 results/classification/transfer_learning/<architecture>/<variant>/tensorboard/
 ```
 
@@ -407,6 +492,149 @@ Start TensorBoard from the project root:
 
 ```powershell
 tensorboard --logdir results/classification
+#### Standalone Detail DR0/DR1
+
+`lens_detail_dr01` trains the Detail Encoder and gated attention, max and mean
+MIL pooling from scratch. It uses only the 768-pixel CLAHE cache and predicts a
+single DR1 logit per image from nine overlapping patches. It uses the original
+patient split with 15,477 DR0 and 1,535 DR1 images for training and 3,381 DR0
+and 320 DR1 images for validation.
+
+Training augments the full image and its support mask before creating patches.
+The defaults use a 50% horizontal flip, a 50% rotation within ±15° and a 50%
+scale/translation perturbation (0.95–1.03 and up to 2% before fitting the
+transformed support to the frame). Brightness, contrast, saturation and gamma
+vary within ±10%, ±15%, ±10% and 0.9–1.1. Supply a partial JSON object with
+`--detail-augmentation-json` to override the defaults shown by `--dry-run`.
+
+The preset uses BF16, batch 16 and two accumulation steps. It trains with
+image-level BCE weighted by the square root of the DR0/DR1 ratio in training.
+Both weighted and unweighted train and validation BCE are in `history.csv`
+and TensorBoard. Early stopping follows validation ROC-AUC. Independent
+checkpoints track ROC-AUC, PR-AUC, tuned F1, F2 at specificity of at least
+90% and unweighted validation BCE. Each stores the validation thresholds.
+
+```powershell
+python scripts/train_transfer_learning.py --experiment lens_detail_dr01 --dataset clean_dataset
+python scripts/train_transfer_learning.py --evaluate-validation <RUN_DIR> --detail-checkpoint auc --export-predictions validation_predictions.csv
+```
+
+The validation export contains `image`, `grade`, `dr01_logit` and `p_dr1`.
+Use `load_detail_dr01` from `src.classification.detail_dr01` to restore the
+model and `model.forward_embedding(image, support)` to extract a 256D
+embedding from a normalized image. Calling `model(image, support)` returns
+the raw DR1 logit.
+
+`lens_detail_dr01_finetune` initializes the encoder and MIL from the local
+branch of `dual-20261207T021419Z-baseline/best_macro_f1_model.pt` (epoch 56).
+The new 256 → 64 → 1 head uses two complementary GELU units to reproduce
+the original DR1 − DR0 logit in FP32 evaluation. The run saves the original
+five-output head's DR0/DR1 validation metrics and predictions before training.
+
+The binary head trains for five epochs at 3e-4 with the encoder, MIL and
+BatchNorm statistics frozen. Fine-tuning then uses a fresh AdamW optimizer,
+encoder/MIL learning rate 1e-5, head learning rate 1e-4 and cosine annealing.
+The maximum is 40 epochs total. ROC-AUC patience resets at the transition.
+The overall best checkpoints can come from either stage. Additional
+`head_*` and `finetune_*` checkpoints preserve each stage's best scores.
+
+```powershell
+python scripts/train_transfer_learning.py --experiment lens_detail_dr01_finetune --dataset clean_dataset
+python scripts/train_transfer_learning.py --evaluate-validation <RUN_DIR> --detail-stage head --detail-checkpoint auc
+```
+
+`lens_detail_dr01_finetune_1024` fine-tunes the complete 768-pixel checkpoint
+from epoch 10 with a separate native-resolution CLAHE cache. The existing
+288-pixel patch encoder and MIL pool process a 4 × 4 grid at offsets
+0, 245, 491 and 736. The initial weights and metrics are saved before updates.
+The encoder and MIL start at 3e-5 and the binary head at 1e-4. Both groups
+use a three-epoch warmup and cosine decay over at most 40 epochs. The RTX
+4070 Ti SUPER benchmark selected batch 8 with four accumulation steps in BF16.
+
+```powershell
+python scripts/preprocess_lens_dual_images.py --size 1024 --dr01-only
+python scripts/preprocess_lens_dual_images.py --size 1024 --dr01-only --verify-only
+python scripts/train_transfer_learning.py --experiment lens_detail_dr01_finetune_1024 --dataset clean_dataset
+```
+
+The extended profile applies one randomly selected photometric family per
+draw, with optional smooth illumination disabled by default. Pass
+`--detail-augmentation-profile legacy` for the previous transforms.
+To reuse the existing hierarchy, pass the new `best_model.pt` as
+`specialist_checkpoint` to `load_lens_dr01_hierarchy`. The loader preserves
+the global branch, and `detail_image_size` reports the expected local input.
+
+#### Validation-only LensNet-Tiny and Detail hierarchy
+
+The hierarchy uses the LensNet-Tiny argmax to route DR0/DR1 predictions
+to a frozen Detail specialist. The specialist decides between DR0 and DR1
+at a fixed probability threshold. Predictions DR2–DR4 pass through directly.
+The evaluation verifies the archived checkpoint hashes, image IDs and patient
+folds before replaying the hierarchy on cached validation scores.
+
+```powershell
+python scripts/compare_lens_dr01_hierarchy.py results/classification/hierarchy/lens_dual_tiny_dr01/fusion/1796683761013 --bundle
+```
+
+Use `load_lens_dr01_hierarchy` from `src.classification.lens_dr01_hierarchy`
+to restore the exported bundle. The model accepts normalized 512-pixel and
+768-pixel CLAHE tensors and the optional 768-pixel support mask. CUDA BF16
+matches the archived validation protocol. The detail branch processes only
+routed images, including in mixed batches. The report separates metrics from
+final labels from the archived ranking metrics based on continuous scores.
+The patient folds hold out threshold fitting and specialist selection within
+this study. The source checkpoints were selected on the same validation cohort.
+
+`lens_dual_tiny_dr01_hierarchy_1024` is the inference preset pairing the
+same global model with the trained 1024-pixel specialist. Load its packaged
+checkpoint using `load_lens_dr01_hierarchy`. It expects a 1024-pixel Detail
+tensor and optional support mask for cases routed to DR0/DR1. The validation
+study separates the fixed 0.5 checkpoint comparison, patient-held-out
+selection and exploratory fitting on all validation patients. See
+`collect_lens_hierarchy_1024.py`, `compare_lens_hierarchy_1024.py` and
+`package_lens_hierarchy_1024.py` under `scripts`.
+
+#### Multitask Detail specialist at 1024 px
+
+`lens_detail_dr01_multitask_1024` starts with the epoch-15 Detail Encoder,
+MIL and DR0/DR1 head. A severity head uses the same 256-dimensional embedding
+to score DR2–DR4. The frozen experiment trains a linear readout and a 64-unit MLP
+on cached train embeddings. Fine-tuning initializes the preset's MLP from that
+experiment and updates both heads and the shared representation.
+
+```powershell
+python scripts/preprocess_lens_dual_images.py --size 1024
+python scripts/probe_lens_detail_multitask.py
+python scripts/analyze_lens_detail_multitask.py
+python scripts/benchmark_lens_detail_multitask.py
+python scripts/train_transfer_learning.py --experiment lens_detail_dr01_multitask_1024
+```
+
+Set `EYEPACS_DATASET_ROOT` to the directory containing the original `train`
+JPEG folder when building the image cache. The probe caches all five grades
+from train and validation in `runs/lens-detail-multitask-probes-1024/embeddings`.
+Fine-tuning uses the 1024 px augmentations and divides each weighted BCE by
+its own example count across the four accumulated batches. One patient fold
+of train monitors DR0/DR1 ROC-AUC for early stopping.
+
+The five outer validation folds estimate performance after three inner folds
+select the checkpoint. Each outer fit calibrates the thresholds with a 5%
+false-promotion limit among routed DR0/DR1 images. The observed false-promotion
+rate can vary on held-out folds. This is reused validation, including for the
+source checkpoints. Continuous evaluation uses threshold-independent joint
+probabilities for routed images. The severity head supplies the two group
+probabilities, the DR0/DR1 head supplies the conditional probabilities within
+the early group, and the global logits supply the conditional probabilities
+within DR2–DR4. NLL is computed directly in log space. Hard label decisions
+still use the selected thresholds.
+
+Load the fitted thresholds and selected checkpoint with
+`load_selected_hierarchy(run_dir, device)` from
+`src.classification.detail_multitask_data`. The inputs are a normalized
+512 px global view and a 1024 px Detail view with its support mask. The
+global epoch-72 KD model supplies both the first decision and the highest
+DR2–DR4 logit for escalated cases.
+
 ```
 
 Then open the URL printed by TensorBoard in your browser.
