@@ -66,13 +66,20 @@ class DetailEncoder(nn.Module):
             previous = width
         self.projection = nn.Sequential(nn.Linear(2 * sum(self.widths), 256), nn.LayerNorm(256), nn.GELU())
 
-    def forward(self, x):
+    def spatial_features(self, x):
         x = self.stem(x)
-        pooled = []
         for stage in self.stages:
             x = stage(x)
+            yield x
+
+    def project_features(self, features):
+        pooled = []
+        for x in features:
             pooled.extend((x.mean(dim=(2, 3)), x.amax(dim=(2, 3))))
         return self.projection(torch.cat(pooled, dim=1))
+
+    def forward(self, x):
+        return self.project_features(self.spatial_features(x))
 
 
 class DetailPooling(nn.Module):
