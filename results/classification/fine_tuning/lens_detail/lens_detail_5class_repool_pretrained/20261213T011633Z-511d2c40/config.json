@@ -1,0 +1,142 @@
+{
+  "experiment": "lens_detail_5class_repool_pretrained",
+  "run_id": "20261213T011633Z-511d2c40",
+  "training": {
+    "epochs": 20,
+    "seed": 42,
+    "batch_size": 256,
+    "lr": 0.001,
+    "weight_decay": 0.01,
+    "dropout": 0.2,
+    "min_lr": 5e-05,
+    "weight01": 0.5,
+    "weight23": 0.25,
+    "selection": "final_epoch"
+  },
+  "data": {
+    "schema": 1,
+    "split_sha256": "eb1cff9611774ce6e66e8343d545b34fc2c17f93656bb10dad28b39aafb2e1ad",
+    "source_sha256": "a6918f2181feff0f60a4a13f63350be74a23ccfdc6add89d7ec402276ac42ed0",
+    "encoder_sha256": "8472b9b99f101fe772306535b95f0a901fe9c38363e5f0caf3a6eb20178acd2a",
+    "preprocessing": "crop_clahe_resize_1024_with_support",
+    "precision": "cuda_bf16",
+    "boxes": [
+      [
+        0,
+        0,
+        288,
+        288
+      ],
+      [
+        0,
+        245,
+        288,
+        533
+      ],
+      [
+        0,
+        491,
+        288,
+        779
+      ],
+      [
+        0,
+        736,
+        288,
+        1024
+      ],
+      [
+        245,
+        0,
+        533,
+        288
+      ],
+      [
+        245,
+        245,
+        533,
+        533
+      ],
+      [
+        245,
+        491,
+        533,
+        779
+      ],
+      [
+        245,
+        736,
+        533,
+        1024
+      ],
+      [
+        491,
+        0,
+        779,
+        288
+      ],
+      [
+        491,
+        245,
+        779,
+        533
+      ],
+      [
+        491,
+        491,
+        779,
+        779
+      ],
+      [
+        491,
+        736,
+        779,
+        1024
+      ],
+      [
+        736,
+        0,
+        1024,
+        288
+      ],
+      [
+        736,
+        245,
+        1024,
+        533
+      ],
+      [
+        736,
+        491,
+        1024,
+        779
+      ],
+      [
+        736,
+        736,
+        1024,
+        1024
+      ]
+    ],
+    "shards": {
+      "train-00000.pt": "48fb516d7a6c9a60dc5e4e5a405ee16d0275947d99bdfb91c01c920c0945ca33",
+      "train-02048.pt": "c818ea357ea1990663c5bb880b0fbaba631ad0e3b925bb9fb6decd45eaa4c8be",
+      "train-04096.pt": "902d267df579c566d6252c80588fae941a389e339081c6a18b35cee102b49d9a",
+      "train-06144.pt": "608b681bd735ee2ddf5116f0bfa4f062f1b67eddeb9d1050a46c706b2c277fda",
+      "train-08192.pt": "75221a14afe4aaeb3173070b56821ddca2f7319721ef16277c4b1bfc5ab0c434",
+      "train-10240.pt": "91699fbfe983e5b1b398bf71469155cb898fd8b5a762b005ad2892a122caafc5",
+      "train-12288.pt": "b60f2bf455b9bf2fa3c8658d61418572334e92e620262ab195fc73001c2f24b4",
+      "train-14336.pt": "cb377f4d2550c47da1f8b9d75e7c7a0f2d557d1d671320bddf4bc1bb82c7b3f1",
+      "train-16384.pt": "be523061c528776750de81a0021eefdeee29d877ec7c9ab37649b8a7498a0903",
+      "train-18432.pt": "a8b206d86f3a690d83f09fd0d8312f882b2d62e7d870b85785a8e1ed405003ce",
+      "train-20480.pt": "667636d89b87b49eedde351ec45994d617d1ce92d81e1b54b8043dde63b339f9",
+      "val-00000.pt": "4a9ff1db350da1070d924a8ec05018d707b107d131ab6fbd008610b77ab10cd2",
+      "val-02048.pt": "4b51848c1818d1436344f462e2342d96bd63ad014384643b93f46ff0506fc4ad",
+      "val-04096.pt": "0af090ecd0d62709bcf91dfe294348c9a8cdea2bf97a6885ec8c195a0931ef38"
+    },
+    "pretrain": "20261213T003248Z-fe652c46"
+  },
+  "initial_sha256": "8a383805bb274f46d9c84887b4b9c65f38c1e3cbf0f58cf9600129bebb19fcb6",
+  "arm": "pretrained",
+  "resume_training": true
+}

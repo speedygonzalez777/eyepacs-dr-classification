@@ -1,0 +1,125 @@
+{
+  "experiment": "lens_detail_ma_probe_pretrained",
+  "arm": "pretrained",
+  "run_id": "20261213T142712Z-a2e3143a",
+  "data": {
+    "schema": 1,
+    "split_sha256": "eb1cff9611774ce6e66e8343d545b34fc2c17f93656bb10dad28b39aafb2e1ad",
+    "source_sha256": "a6918f2181feff0f60a4a13f63350be74a23ccfdc6add89d7ec402276ac42ed0",
+    "encoder_sha256": "8472b9b99f101fe772306535b95f0a901fe9c38363e5f0caf3a6eb20178acd2a",
+    "preprocessing": "crop_clahe_resize_1024_with_support",
+    "precision": "cuda_bf16",
+    "boxes": [
+      [
+        0,
+        0,
+        288,
+        288
+      ],
+      [
+        0,
+        245,
+        288,
+        533
+      ],
+      [
+        0,
+        491,
+        288,
+        779
+      ],
+      [
+        0,
+        736,
+        288,
+        1024
+      ],
+      [
+        245,
+        0,
+        533,
+        288
+      ],
+      [
+        245,
+        245,
+        533,
+        533
+      ],
+      [
+        245,
+        491,
+        533,
+        779
+      ],
+      [
+        245,
+        736,
+        533,
+        1024
+      ],
+      [
+        491,
+        0,
+        779,
+        288
+      ],
+      [
+        491,
+        245,
+        779,
+        533
+      ],
+      [
+        491,
+        491,
+        779,
+        779
+      ],
+      [
+        491,
+        736,
+        779,
+        1024
+      ],
+      [
+        736,
+        0,
+        1024,
+        288
+      ],
+      [
+        736,
+        245,
+        1024,
+        533
+      ],
+      [
+        736,
+        491,
+        1024,
+        779
+      ],
+      [
+        736,
+        736,
+        1024,
+        1024
+      ]
+    ],
+    "external_sha256": "b52e48eb27659131a03869c18893184752e602177072f7ae986cafc7735a68f9"
+  },
+  "training": {
+    "seed": 42,
+    "epochs": 6,
+    "samples": 4096,
+    "batch": 128,
+    "lr": 0.002,
+    "weight_decay": 0.01,
+    "channels": 16,
+    "selection": "final",
+    "task": "MA_only",
+    "version": 1
+  },
+  "resume_training": true
+}
