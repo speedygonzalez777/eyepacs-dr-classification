@@ -6,6 +6,7 @@ from pathlib import Path
 from pickle import UnpicklingError
 import random
 from tempfile import TemporaryDirectory
+import time
 
 import numpy as np
 import pandas as pd
@@ -35,6 +36,19 @@ def require_run_directory(directory):
     raise ResumeError(f"Run directory does not exist: {directory}.{hint}")
 
 
+def _publish_file(temporary, path):
+    # Windows readers (including indexers) may briefly prevent an atomic replace.
+    for delay in (.05, .1, .2, .4, .8):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+    temporary.replace(path)
+
+
 def write_run_metadata(directory, metadata):
     temporary = directory / (RUN_CONFIG + ".tmp")
     with temporary.open("w", encoding="utf-8") as stream:
@@ -42,7 +56,7 @@ def write_run_metadata(directory, metadata):
         stream.write("\n")
         stream.flush()
         os.fsync(stream.fileno())
-    temporary.replace(directory / RUN_CONFIG)
+    _publish_file(temporary, directory / RUN_CONFIG)
 
 
 def initialize_run(directory, metadata):
@@ -82,13 +96,13 @@ def save_checkpoint(path, payload):
     torch.save(payload, temporary)
     with temporary.open("r+b") as stream:
         os.fsync(stream.fileno())
-    temporary.replace(path)
+    _publish_file(temporary, path)
 
 
 def write_history(directory, history):
     temporary = directory / "history.csv.tmp"
     pd.DataFrame(history).to_csv(temporary, index=False)
-    temporary.replace(directory / "history.csv")
+    _publish_file(temporary, directory / "history.csv")
 
 
 def capture_rng(device):
