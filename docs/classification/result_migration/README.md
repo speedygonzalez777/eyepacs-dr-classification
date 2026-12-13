@@ -1,36 +1,36 @@
-# Migracja wyników klasyfikacji
+# Classification result migration
 
-Przeniesiono **268 plików z 30 katalogów**, w tym 88 checkpointów. Dla każdego checkpointu zgadza się SHA-256 przed i po przeniesieniu. Każdy zapisany stan modelu załadowano z `strict=True` i sprawdzono inferencję na syntetycznym wejściu. Dla DINOv3 sprawdzono zapisaną głowicę na embeddingu wejściowym, ponieważ sam checkpoint zawiera wyłącznie parametry głowicy. Sprawdzono także działanie wybranej hierarchii wielozadaniowej z oryginalnym globalnym checkpointem KD. [Mapowanie ścieżek](../../../results/classification/path_migrations.json) · [SHA-256](sha256.csv) · [Weryfikacja checkpointów i stanu](verification.json)
+The migration moved **268 files from 30 directories**, including 88 checkpoints. All checkpoint SHA-256 hashes matched before and after the move. Each saved model state was loaded with `strict=True` and checked on synthetic input. The DINOv3 checkpoint contains only head parameters, so the saved head was evaluated on an input embedding. The selected multitask hierarchy was also checked with the original global KD checkpoint. [Path mapping](../../../results/classification/path_migrations.json) · [SHA-256](sha256.csv) · [Checkpoint and state verification](verification.json)
 
-## Podział wyników
+## Result layout
 
 ```text
 results/classification/
-  from_scratch/<model>/<eksperyment>/<run_id>/
-  transfer_learning/<model>/<eksperyment>/<run_id>/
-  knowledge_distillation/<model>/<eksperyment>/<run_id>/
-  fine_tuning/<model>/<eksperyment>/<run_id>/
-  hierarchy/<model>/<eksperyment>/<run_id>/
+  from_scratch/<model>/<experiment>/<run_id>/
+  transfer_learning/<model>/<experiment>/<run_id>/
+  knowledge_distillation/<model>/<experiment>/<run_id>/
+  fine_tuning/<model>/<experiment>/<run_id>/
+  hierarchy/<model>/<experiment>/<run_id>/
 ```
 
-| Kategoria | Kryterium | Przykłady |
+| Category | Criterion | Examples |
 |---|---|---|
-| `from_scratch` | Losowa inicjalizacja bez nauczyciela ani routingu | Tiny CE, Dual-Tiny, V2, V1 Capacity Matched, samodzielny Detail |
-| `transfer_learning` | Wagi spoza zadania EyePACS, niezależnie od zakresu odmrażania backbone’u | Inicjalizacja ImageNet, zamrożony DINOv3 z głowicą liniową |
-| `knowledge_distillation` | Cel treningowy studenta obejmuje aktywnego nauczyciela | Tiny KD, Tiny KD z ordinal loss |
-| `fine_tuning` | Wznawiamy uczenie parametrów z checkpointu EyePACS w nowym eksperymencie | Detail 768 i Detail 1024 |
-| `hierarchy` | Trening lub złożenie systemu routingu z osobnych gałęzi | DR01 Specialist, Multitask 1024, paczki fuzji i hierarchii, Lens-HEM OOF |
+| `from_scratch` | Random initialization without a teacher or routing | Tiny CE, Dual-Tiny, V2, V1 Capacity Matched, standalone Detail |
+| `transfer_learning` | Weights from outside the EyePACS task, regardless of backbone unfreezing scope | ImageNet initialization, frozen DINOv3 with a linear head |
+| `knowledge_distillation` | The student training objective uses an active teacher | Tiny KD, Tiny KD with ordinal loss |
+| `fine_tuning` | An EyePACS checkpoint initializes parameter training in a new experiment | Detail 768 and Detail 1024 |
+| `hierarchy` | Training or assembly of a routing system with separate branches | DR01 Specialist, Multitask 1024, fusion and hierarchy bundles, Lens-HEM OOF |
 
-Przy metodach łączonych pierwszeństwo ma hierarchia, potem KD, dostrajanie checkpointu EyePACS, transfer zewnętrzny i losowa inicjalizacja. Nowe runy zapisują kategorię, inicjalizację i techniki w metadanych. Dla przeniesionych runów opis jest zapisany osobno, ponieważ konfiguracja historyczna może być porównywana bajtowo ze stanem w checkpointcie. Siedem płaskich archiwów ImageNet i dawny run DINOv3 otrzymały identyfikator `legacy` w obrębie osobnych eksperymentów. Diagnostyka, lokalne próby infrastruktury i niezrealizowany plan OOF 5-fold zachowują dotychczasowe katalogi. [Klasyfikacja przeniesionych runów](methods.json)
+For combined methods, order of precedence is hierarchy, KD, fine-tuning from an EyePACS checkpoint, external transfer, then random initialization. New runs record the category, initialization, and techniques in metadata. Migrated runs have separate metadata because their historical configuration may be compared byte for byte with checkpoint state. Seven flat ImageNet archives and the historical DINOv3 run were assigned `legacy` IDs within separate experiments. Diagnostics, local infrastructure trials, and the unexecuted 5-fold OOF plan retain their directories. [Classification of migrated runs](methods.json)
 
-## Zależności i wznowienie
+## Dependencies and resume
 
-- Przed migracją sprawdzono lokalne procesy Pythona i WSL, wpisy GPU w `nvidia-smi`, dostępność blokady kolejki i końcowy status kolejki. Procesy Pythona należały do sond zamrożonych reprezentacji. W katalogach źródłowych nie było aktywnych zapisów treningowych ani tymczasowych checkpointów.
-- Sprawdzono zależności Tiny KD → nauczyciel ConvNeXt, DR01 Specialist → Tiny KD z epoki 72, Detail 768 → Dual z epoki 56, Detail 1024 → Detail 768 oraz Multitask → Detail 1024 i Tiny KD. Zaktualizowano odwołania w loaderach, skryptach hierarchii i raportach. Historyczne metadane pozostały z pierwotną proweniencją. Funkcja `resolve_result_path` obsługuje stare aliasy w CLI oraz loaderach zależnych checkpointów. Linki plikowe spoza repozytorium trzeba kierować na ścieżki z mapowania.
-- Run Capacity Matched w `from_scratch` zawiera całą historię 1–71 oraz stan końcowy. Jego oryginalny stan po epoce 44, historia i checkpointy są w `segments/original`. Stara ścieżka artefaktu wskazuje na migawkę, a `--resume` przez tę ścieżkę używa kompletnego runu. Dawne `runs/resume` prowadzi bezpośrednio do kompletnego runu.
-- Sprawdzono przywrócenie modelu, AdamW i schedulera ze stanów 44, 71 i 72. CLI `--resume` na odizolowanych kopiach V2 i Capacity Matched rozpoznało zakończenie przez early stopping i wróciło bez następnej epoki. Test regresyjny sprawdził zgodność trajektorii i odtworzenie plików po przerwanym zapisie na danych syntetycznych. Starsze runy posiadające tylko najlepsze checkpointy i eksporty inferencyjne nie mają pełnego stanu wymaganego przez `--resume`.
-- Standardowe `--evaluate-validation --use-best-macro-f1` na kopiach obu runów odtworzyło zarchiwizowane wyniki na 4626 obrazach. V2 z ep. 60 uzyskał Macro F1 0,56296049 i QWK 0,77539594, a Capacity Matched z ep. 59 odpowiednio 0,47373389 i 0,67682693. Próba zapisała wyniki w katalogach tymczasowych.
-- Oba wzorce konsoli i licznik fizycznych batchy sprawdzają testy regresyjne. Dodatkowe wyniki, w tym diagnostyka hierarchii, pozostają w CSV. Opublikowane stany i wagi zachowały zgodność SHA-256.
+- Before migration, local Python and WSL processes, GPU entries in `nvidia-smi`, queue lock availability, and terminal queue status were checked. Python processes belonged to frozen-representation probes. The source directories had no active training writes or temporary checkpoints.
+- Verified dependencies were Tiny KD → ConvNeXt teacher, DR01 Specialist → Tiny KD epoch 72, Detail 768 → Dual epoch 56, Detail 1024 → Detail 768, and Multitask → Detail 1024 and Tiny KD. References in loaders, hierarchy scripts, and reports were updated. Historical metadata preserves original provenance. `resolve_result_path` supports historical aliases in the CLI and dependent checkpoint loaders. Links from outside the repository should use the mapped paths.
+- The Capacity Matched run under `from_scratch` contains epochs 1–71 and the final state. The original post-epoch-44 state, history, and checkpoints are under `segments/original`. The old artifact path identifies the snapshot. Using `--resume` through that path resolves to the complete run. The old `runs/resume` points directly to the complete run.
+- Model, AdamW, and scheduler restoration was verified for states 44, 71, and 72. On isolated copies of V2 and Capacity Matched, `--resume` recognized early stopping and exited without another epoch. A regression test checked the trajectory and recovery from an interrupted write using synthetic data. Older runs that retained only best checkpoints and inference exports lack the full state required by `--resume`.
+- Standard `--evaluate-validation --use-best-macro-f1` on copies of both runs reproduced the archived results on 4,626 images. V2 at epoch 60 reached macro F1 0.56296049 and QWK 0.77539594. Capacity Matched at epoch 59 reached 0.47373389 and 0.67682693, respectively. Outputs were written to temporary directories.
+- Regression tests cover both console formats and the physical batch counter. Additional results, including hierarchy diagnostics, remain in CSV. Published states and weights retained matching SHA-256 hashes.
 
 ```powershell
 python -B scripts/verify_classification_migration.py

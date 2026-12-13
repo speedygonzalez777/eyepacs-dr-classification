@@ -7,6 +7,8 @@ Binary diabetic retinopathy classification on EyePACS fundus images:
 
 The current training pipeline uses a patient-level split, selectable transfer-learning models, and selectable preprocessing variants for comparing image preparation strategies.
 
+[EyePACS research knowledge base](docs/research/README.md) covers the project-wide experiment registry, evaluation protocols, findings, decisions and roadmap. [Classification documentation](docs/classification/README.md) indexes implementation details and audit reports.
+
 ## Project structure
 
 | Location | Contents |
@@ -400,6 +402,21 @@ own epoch. Saved-run evaluation defaults to the F2 checkpoint and accepts
 `lens_tiny_5class_kd_ordinal_f2` adds the ordinal BCE with weight 0.1 to this
 objective and records its unweighted value separately as `train_ordinal_loss`.
 
+The standard five-grade KD presets pass the same augmented view through the teacher and student. The trained student can be evaluated on its own. [Distillation objective](src/classification/distillation.py)
+
+```mermaid
+flowchart TD
+    view["Augmented CLAHE 512 input"] --> teacher["Frozen ConvNeXt-Tiny teacher<br/>5 logits"]
+    view --> student["LensNet student<br/>5 logits"]
+    teacher --> kd["Teacher-to-student KL<br/>T = 3, scaled by T²"]
+    student --> kd
+    student --> ce["Five-class CE"]
+    grades["EyePACS grade labels"] --> ce
+    ce --> total["0.5 CE + 0.5 scaled KL"]
+    kd --> total
+    total -->|"backpropagate"| update["Update student weights only"]
+```
+
 #### LENS-Dual-Tiny
 
 LENS-Dual-Tiny pairs the original 512-pixel global branch with a 768-pixel
@@ -409,6 +426,23 @@ maximum pooling from five stages. Gated attention, maximum and mean pooling
 produce the 256-dimensional local embedding. The local head provides
 image-level supervision. A zero-initialized residual head combines the
 local embedding and the original 192-dimensional global embedding.
+
+```mermaid
+flowchart TD
+    image["One fundus image"] --> global["Global view: 3 × 512 × 512<br/>LensNet-Tiny → 192 features"]
+    image --> local["Local view: 3 × 768 × 768 + FOV mask<br/>9 overlapping RGB windows, each 288 × 288"]
+    local --> patch["Shared Detail encoder<br/>9 × 256 patch features"]
+    patch --> pool["Mask invalid windows, then gated attention,<br/>max and mean pooling → 256 features"]
+    global --> baseline["Global linear head → 5 logits"]
+    global --> cat["Concatenate → 448 features"]
+    pool --> cat
+    cat --> delta["Residual head: 448 → 128 → 5<br/>Final linear layer starts at zero"]
+    baseline --> output["Add → 5 final grade logits"]
+    delta --> output
+    pool -.-> aux["Training auxiliary head: 256 → 5"]
+```
+
+In the shared Detail encoder, pixel unshuffle maps each patch to 12 × 144 × 144. The five stages produce 24 × 144², 48 × 72², 96 × 36², 192 × 18², and 256 × 9² feature maps (channels × spatial size). Concatenated spatial means and maxima project 1232 → 256 per patch. The 1024 px Detail view used by later experiments uses 16 windows with the same encoder. [Detail encoder and pooling](src/classification/lens_dual.py)
 
 ```powershell
 $env:EYEPACS_DATASET_ROOT = 'F:\ZPB\dataset\original'
@@ -666,7 +700,7 @@ python scripts/train_transfer_learning.py --experiment convnextv2_pico_5class --
 | `eyeq_automorph` | 20,761 | 4,497 | 4,494 |
 | `clean_dataset` | 21,250 | 4,626 | 4,608 |
 
-Use e.g. `--experiment convnext_tiny_5class_no_clahe --dataset eyeq_automorph`. The selector controls image membership for all three splits. Images use the existing experiment loader and preprocessing. For Micha??s physically cropped/resized dataset, see [Cleaned Dataset](#cleaned-dataset). Omitting the selector retains the previous experiment defaults. Saved runs record the selected manifest and its SHA-256.
+Use e.g. `--experiment convnext_tiny_5class_no_clahe --dataset eyeq_automorph`. The selector controls image membership for all three splits. Images use the existing experiment loader and preprocessing. For the physically cropped and resized dataset prepared by Michał, see [Cleaned Dataset](#cleaned-dataset). Omitting the selector retains the previous experiment defaults. Saved runs record the selected manifest and its SHA-256.
 
 The EyeQ + AutoMorph roster keeps Good and Usable images in original roster order. To rebuild it from the recorded quality scores, run `python scripts/prepare_automorph_cleaned.py`. The complete [quality table](metadata/automorph/qualityLabels.csv) includes rejected images, source, probabilities and preprocessing. Source EyeQ labels and their attribution are in [metadata/eyeq](metadata/eyeq/README.md).
 

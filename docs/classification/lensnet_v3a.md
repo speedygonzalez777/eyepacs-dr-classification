@@ -1,43 +1,43 @@
-# LensNet V3-A i audyt V2 KD
+# LensNet V3-A and V2 KD audit
 
-## Wybór checkpointów V2 KD
+## V2 KD checkpoint selection
 
-W runie `20261210T221431Z-3a6c6509` oba pliki `best_macro_f1_model.pt` i `best_model.pt` wskazują epokę **72**, która osiągnęła surowe maksimum **0,6054860440**. Referencja patience pochodzi z epoki 61, z wynikiem 0,6049354393. Przyrost o 0,0005506047 wystarczył do zapisu checkpointu, a licznik nadal działał według `min_delta=0,001`. Trening zakończył się w epoce 73 po 12 epokach bez poprawy o wymagany próg. Najlepszy CE pochodzi z epoki 73, najlepsze binarne F2 z epoki 52. Metadane checkpointów i odpowiednie wiersze historii są zgodne. [Epoki, wartości metryk i SHA-256](../../runs/lensnet-v3a/v2-kd-audit/selection.json)
+In run `20261210T221431Z-3a6c6509`, both `best_macro_f1_model.pt` and `best_model.pt` point to epoch **72**, which reached the raw maximum of **0.6054860440**. The patience reference was epoch 61 at 0.6049354393. The gain of 0.0005506047 triggered a checkpoint save while the counter continued to use `min_delta=0.001`. Training stopped at epoch 73 after 12 epochs without a qualifying improvement. The best CE and binary F2 came from epochs 73 and 52, respectively. Checkpoint metadata agrees with the corresponding history rows. [Epochs, metric values, and SHA-256](../../runs/lensnet-v3a/v2-kd-audit/selection.json)
 
-## Walidacja i reprezentacje
+## Validation and representations
 
-Inferencję wykonano w CUDA BF16 na 4626 obrazach walidacyjnych `clean_dataset` od 2489 pacjentów. W kolejności DR0–DR4 kohorta liczy 3381 / 320 / 730 / 118 / 77. Etykieta przewidywana pochodzi z `argmax`. Macro AP i AUC to średnie one-vs-rest. Ponowne pakowanie batchy w BF16 daje drobne różnice względem historii. V2 CE ma zachowane checkpointy selekcji z epok 39, 51 i 60. Bezpośrednie porównanie w tej samej epoce wykorzystuje **KD 60 i CE 60**.
+CUDA BF16 inference used 4,626 `clean_dataset` validation images from 2,489 patients, with 3,381 / 320 / 730 / 118 / 77 for DR0–DR4. Predicted labels use `argmax`. Macro AP and AUC are one-vs-rest averages. Rebatching in BF16 produces small differences from the history. V2 CE retains selected checkpoints at epochs 39, 51, and 60. The matched-epoch comparison uses **KD 60 and CE 60**.
 
-| Model / wybór | Epoka | Macro F1 | QWK | Macro AP | Macro AUC |
+| Model / selection | Epoch | Macro F1 | QWK | Macro AP | Macro AUC |
 |---|---:|---:|---:|---:|---:|
-| V2 KD, migawka | 20 | 0,479 | 0,733 | 0,554 | 0,889 |
-| V2 KD, migawka | 40 | 0,549 | 0,790 | 0,640 | 0,914 |
-| V2 KD, migawka | 60 | 0,593 | 0,805 | 0,648 | 0,921 |
-| **V2 KD, najlepszy Macro F1** | **72** | **0,606** | 0,807 | 0,644 | 0,919 |
-| V2 KD, najlepszy CE | 73 | 0,605 | 0,819 | 0,644 | 0,922 |
-| V2 KD, najlepsze binarne F2 | 52 | 0,575 | 0,798 | 0,639 | 0,920 |
-| V2 CE, najlepszy Macro F1 | 60 | 0,563 | 0,775 | 0,574 | 0,899 |
-| V2 CE, najlepszy CE | 39 | 0,537 | 0,757 | 0,590 | 0,897 |
-| V2 CE, najlepsze binarne F2 | 51 | 0,538 | 0,772 | 0,585 | 0,896 |
-| Tiny V1 KD, najlepszy CE | 72 | 0,565 | 0,797 | 0,630 | 0,917 |
-| Tiny V1 KD, najlepsze binarne F2 | 64 | 0,557 | 0,789 | 0,629 | 0,912 |
-| Oryginalny Dual-Tiny, najlepszy Macro F1 | 56 | 0,589 | 0,800 | 0,611 | 0,916 |
+| V2 KD, snapshot | 20 | 0.479 | 0.733 | 0.554 | 0.889 |
+| V2 KD, snapshot | 40 | 0.549 | 0.790 | 0.640 | 0.914 |
+| V2 KD, snapshot | 60 | 0.593 | 0.805 | 0.648 | 0.921 |
+| **V2 KD, best macro F1** | **72** | **0.606** | 0.807 | 0.644 | 0.919 |
+| V2 KD, best CE | 73 | 0.605 | 0.819 | 0.644 | 0.922 |
+| V2 KD, best binary F2 | 52 | 0.575 | 0.798 | 0.639 | 0.920 |
+| V2 CE, best macro F1 | 60 | 0.563 | 0.775 | 0.574 | 0.899 |
+| V2 CE, best CE | 39 | 0.537 | 0.757 | 0.590 | 0.897 |
+| V2 CE, best binary F2 | 51 | 0.538 | 0.772 | 0.585 | 0.896 |
+| Tiny V1 KD, best CE | 72 | 0.565 | 0.797 | 0.630 | 0.917 |
+| Tiny V1 KD, best binary F2 | 64 | 0.557 | 0.789 | 0.629 | 0.912 |
+| Original Dual-Tiny, best macro F1 | 56 | 0.589 | 0.800 | 0.611 | 0.916 |
 
-### Klasy i macierze pomyłek
+### Per-grade metrics and confusion matrices
 
-Komórki zawierają precision / recall / F1 / AP. Do głównego porównania Tiny V1 KD wybrano epokę 72, silniejszą w Macro F1 i QWK spośród jego zapisanych checkpointów. [Metryki klasowe wszystkich ocenionych punktów](../../runs/lensnet-v3a/v2-kd-audit/classes.csv)
+Cells contain precision / recall / F1 / AP. The primary comparison uses Tiny V1 KD epoch 72, the stronger saved checkpoint in macro F1 and QWK. [Per-grade metrics for all evaluated checkpoints](../../runs/lensnet-v3a/v2-kd-audit/classes.csv)
 
-| Klasa | V2 KD 72 | V2 CE 60 | Tiny V1 KD 72 | Dual-Tiny 56 |
+| Grade | V2 KD 72 | V2 CE 60 | Tiny V1 KD 72 | Dual-Tiny 56 |
 |---|---|---|---|---|
-| DR0 | 0,901 / 0,969 / 0,933 / 0,958 | 0,890 / 0,969 / 0,927 / 0,946 | 0,892 / 0,977 / 0,933 / 0,956 | 0,902 / 0,964 / 0,932 / 0,956 |
-| DR1 | 0,503 / 0,241 / 0,326 / 0,327 | 0,458 / 0,222 / 0,299 / 0,266 | 0,550 / 0,191 / 0,283 / 0,329 | 0,517 / 0,244 / 0,331 / 0,338 |
-| DR2 | 0,699 / 0,670 / 0,684 / 0,719 | 0,686 / 0,601 / 0,641 / 0,657 | 0,714 / 0,637 / 0,673 / 0,734 | 0,671 / 0,662 / 0,666 / 0,676 |
-| DR3 | 0,517 / 0,381 / 0,439 / 0,496 | 0,461 / 0,347 / 0,396 / 0,399 | 0,475 / 0,322 / 0,384 / 0,482 | 0,529 / 0,390 / 0,449 / 0,471 |
-| DR4 | 0,820 / 0,532 / 0,646 / 0,718 | 0,623 / 0,494 / 0,551 / 0,604 | 0,537 / 0,571 / 0,553 / 0,651 | 0,667 / 0,494 / 0,567 / 0,612 |
+| DR0 | 0.901 / 0.969 / 0.933 / 0.958 | 0.890 / 0.969 / 0.927 / 0.946 | 0.892 / 0.977 / 0.933 / 0.956 | 0.902 / 0.964 / 0.932 / 0.956 |
+| DR1 | 0.503 / 0.241 / 0.326 / 0.327 | 0.458 / 0.222 / 0.299 / 0.266 | 0.550 / 0.191 / 0.283 / 0.329 | 0.517 / 0.244 / 0.331 / 0.338 |
+| DR2 | 0.699 / 0.670 / 0.684 / 0.719 | 0.686 / 0.601 / 0.641 / 0.657 | 0.714 / 0.637 / 0.673 / 0.734 | 0.671 / 0.662 / 0.666 / 0.676 |
+| DR3 | 0.517 / 0.381 / 0.439 / 0.496 | 0.461 / 0.347 / 0.396 / 0.399 | 0.475 / 0.322 / 0.384 / 0.482 | 0.529 / 0.390 / 0.449 / 0.471 |
+| DR4 | 0.820 / 0.532 / 0.646 / 0.718 | 0.623 / 0.494 / 0.551 / 0.604 | 0.537 / 0.571 / 0.553 / 0.651 | 0.667 / 0.494 / 0.567 / 0.612 |
 
-Wiersze poniżej to klasy rzeczywiste, kolumny w każdym wektorze to predykcje DR0–DR4. [Macierze dla wszystkich checkpointów](../../runs/lensnet-v3a/v2-kd-audit/confusion.json)
+Rows are ground-truth grades. Entries in each vector follow prediction order DR0–DR4. [Matrices for all checkpoints](../../runs/lensnet-v3a/v2-kd-audit/confusion.json)
 
-| Rzeczywista | V2 KD 72 | V2 CE 60 | Tiny V1 KD 72 | Dual-Tiny 56 |
+| Ground truth | V2 KD 72 | V2 CE 60 | Tiny V1 KD 72 | Dual-Tiny 56 |
 |---|---|---|---|---|
 | DR0 | 3275 / 37 / 69 / 0 / 0 | 3275 / 27 / 78 / 0 / 1 | 3303 / 18 / 56 / 0 / 4 | 3258 / 30 / 93 / 0 / 0 |
 | DR1 | 193 / 77 / 49 / 0 / 1 | 211 / 71 / 37 / 0 / 1 | 208 / 61 / 50 / 0 / 1 | 189 / 78 / 53 / 0 / 0 |
@@ -45,86 +45,103 @@ Wiersze poniżej to klasy rzeczywiste, kolumny w każdym wektorze to predykcje D
 | DR3 | 2 / 1 / 68 / 45 / 2 | 4 / 2 / 66 / 41 / 5 | 1 / 1 / 62 / 38 / 16 | 1 / 0 / 66 / 46 / 5 |
 | DR4 | 0 / 1 / 25 / 10 / 41 | 4 / 1 / 20 / 14 / 38 | 1 / 2 / 18 / 12 / 44 | 0 / 0 / 25 / 14 / 38 |
 
-V2 KD zyskuje wobec V2 CE najwięcej w F1 klasy DR4 (+0,095). Dual-Tiny nadal ma nieco wyższe F1 w DR1 i DR3. W V2 KD 193 z 320 przypadków DR1 przechodzi do DR0, a 68 ze 118 przypadków DR3 do DR2. AUC marginesu DR0–DR1 rośnie względem V2 CE z 0,778 do 0,823, tuż poniżej 0,830 Dual-Tiny. Dla DR2–DR3 rośnie z 0,822 do 0,852, blisko Dual-Tiny (0,850) i poniżej Tiny V1 KD (0,863). [Sąsiednie pary stopni](../../runs/lensnet-v3a/v2-kd-audit/adjacent.csv)
+V2 KD's largest F1 gain over V2 CE is for DR4 (+0.095). Dual-Tiny retains slightly higher F1 for DR1 and DR3. V2 KD assigns 193 of 320 DR1 cases to DR0 and 68 of 118 DR3 cases to DR2. DR0–DR1 margin AUC rises from 0.778 to 0.823 versus V2 CE, just below Dual-Tiny's 0.830. DR2–DR3 rises from 0.822 to 0.852, near Dual-Tiny (0.850) and below Tiny V1 KD (0.863). [Adjacent grade pairs](../../runs/lensnet-v3a/v2-kd-audit/adjacent.csv)
 
-### Sondy liniowe
+### Linear probes
 
-Dla wszystkich modeli użyto tej samej losowej próby treningowej bez augmentacji, z seedem 42 i maksymalnie 600 obrazami na klasę (łącznie 2701). Pacjenci treningowi i walidacyjni byli rozłączni. Zamrożone cechy mierzono po GAP na S1–S4, po fuzji oraz tuż przed końcową warstwą liniową. Standaryzację, PCA48, ponowną standaryzację i zbalansowaną regresję logistyczną (`C=0,1`) dopasowano na treningu. W Dual-Tiny etapy i fuzja pochodzą z toru globalnego, a embedding końcowy łączy 192 cechy toru globalnego i 128 cech głowicy korekcyjnej. Oba wektory razem wystarczają do odtworzenia końcowych logitów Dual-Tiny.
+Use the same random unaugmented training sample for all models, with seed 42 and up to 600 images per class (2,701 total). Training and validation patients are disjoint. Frozen features are measured after GAP on S1–S4, after fusion, and immediately before the final linear layer. Fit standardization, PCA48, a second standardization, and balanced logistic regression (`C=0.1`) on training. For Dual-Tiny, stages and fusion come from the global branch. The final embedding combines 192 global features and 128 from the correction head. Together the vectors reconstruct Dual-Tiny's final logits.
 
-| Model / epoka | S1 | S2 | S3 | S4 | S3 + S4 | Fuzja | Embedding |
+| Model / epoch | S1 | S2 | S3 | S4 | S3 + S4 | Fusion | Embedding |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| V2 KD 20 | 0,326 | 0,401 | 0,454 | 0,442 | 0,463 | 0,511 | 0,510 |
-| V2 KD 40 | 0,348 | 0,434 | 0,487 | 0,497 | 0,497 | 0,567 | 0,568 |
-| V2 KD 60 | 0,351 | 0,428 | 0,489 | 0,467 | 0,479 | 0,559 | 0,582 |
-| V2 KD 72 | 0,349 | 0,425 | 0,491 | 0,483 | 0,490 | 0,553 | 0,584 |
-| V2 KD 73 | 0,355 | 0,435 | 0,498 | 0,484 | 0,496 | 0,555 | 0,577 |
-| V2 KD 52 | 0,347 | 0,427 | 0,488 | 0,484 | 0,492 | 0,576 | 0,578 |
-| V2 CE 60 | 0,338 | 0,398 | 0,457 | 0,447 | 0,452 | 0,521 | 0,546 |
-| Tiny V1 KD 72 | 0,318 | 0,439 | 0,535 | 0,542 | 0,555 | 0,562 | 0,569 |
-| Tiny V1 KD 64 | 0,327 | 0,435 | 0,526 | 0,541 | 0,552 | 0,556 | 0,567 |
-| Dual-Tiny 56 | 0,261 | 0,331 | 0,352 | 0,346 | 0,353 | 0,366 | 0,553 |
+| V2 KD 20 | 0.326 | 0.401 | 0.454 | 0.442 | 0.463 | 0.511 | 0.510 |
+| V2 KD 40 | 0.348 | 0.434 | 0.487 | 0.497 | 0.497 | 0.567 | 0.568 |
+| V2 KD 60 | 0.351 | 0.428 | 0.489 | 0.467 | 0.479 | 0.559 | 0.582 |
+| V2 KD 72 | 0.349 | 0.425 | 0.491 | 0.483 | 0.490 | 0.553 | 0.584 |
+| V2 KD 73 | 0.355 | 0.435 | 0.498 | 0.484 | 0.496 | 0.555 | 0.577 |
+| V2 KD 52 | 0.347 | 0.427 | 0.488 | 0.484 | 0.492 | 0.576 | 0.578 |
+| V2 CE 60 | 0.338 | 0.398 | 0.457 | 0.447 | 0.452 | 0.521 | 0.546 |
+| Tiny V1 KD 72 | 0.318 | 0.439 | 0.535 | 0.542 | 0.555 | 0.562 | 0.569 |
+| Tiny V1 KD 64 | 0.327 | 0.435 | 0.526 | 0.541 | 0.552 | 0.556 | 0.567 |
+| Dual-Tiny 56 | 0.261 | 0.331 | 0.352 | 0.346 | 0.353 | 0.366 | 0.553 |
 
-W tabeli podano walidacyjne Macro AP sond. Przy porównaniu w epoce 60 poprawa V2 po KD zaczyna się przed fuzją. Wzrost w S1–S4 wynosi odpowiednio +0,013 / +0,031 / +0,032 / +0,020, w fuzji +0,038, a w embeddingu +0,036. Dla DR1 AP sondy S3 rośnie z 0,103 do 0,120, AP S4 wynosi około 0,090 w obu modelach, a fuzja i embedding zyskują odpowiednio +0,052 i +0,038. Dla DR3 S2 zyskuje +0,097, S3 +0,023 i S4 +0,013, a końcowy embedding pozostaje około 0,382. KD poprawił separację w backbone'u w tym przebiegu, lecz zysk DR1 największy jest za fuzją. Tiny V1 KD wyraźnie wygrywa z V2 KD w S3 i S4, podczas gdy V2 KD 72 ma wyższe Macro AP końcowego embeddingu. Odczyty opisują separację liniową dla konkretnego seedu i protokołu sondy. [Sondy i metryki klasowe sond](../../runs/lensnet-v3a/v2-kd-audit/probes.csv) · [AP każdej klasy](../../runs/lensnet-v3a/v2-kd-audit/probe_classes.csv)
+The table reports validation probe macro AP. At epoch 60, KD improves V2 before fusion. Gains on S1–S4 are +0.013 / +0.031 / +0.032 / +0.020, with +0.038 at fusion and +0.036 at the embedding. For DR1, S3 AP rises from 0.103 to 0.120, S4 is about 0.090 for both models, and fusion and the embedding improve by +0.052 and +0.038. For DR3, S2 gains +0.097, S3 +0.023, and S4 +0.013, while the final embedding stays around 0.382. KD improved backbone separation in this run, with the largest DR1 gain after fusion. Tiny V1 KD has clearly stronger S3 and S4 probes than V2 KD. V2 KD 72 has higher macro AP at the final embedding. The readouts measure linear separation for this seed and probe protocol. [Probes and per-grade metrics](../../runs/lensnet-v3a/v2-kd-audit/probes.csv) · [AP by grade](../../runs/lensnet-v3a/v2-kd-audit/probe_classes.csv)
 
-Sparowany bootstrap 400 losowań pacjentów w epoce 60 daje 95% przedziały różnicy Macro AP KD–CE 0,009–0,050 dla S2, 0,007–0,055 dla S3, 0,012–0,063 dla fuzji oraz 0,008–0,060 dla embeddingu. W S1 i S4 przedziały obejmują zero. Sonda końca pełnego Dual-Tiny osiąga 0,553 Macro AP wobec 0,366 dla jego fuzji globalnej. Przyrost obejmuje tor lokalny i głowicę korekcyjną. [Przedziały bootstrap](../../runs/lensnet-v3a/v2-kd-audit/paired_bootstrap_epoch_60.csv)
+At epoch 60, 400 paired patient bootstrap draws give 95% KD–CE macro AP differences of 0.009–0.050 for S2, 0.007–0.055 for S3, 0.012–0.063 for fusion, and 0.008–0.060 for the embedding. S1 and S4 intervals include zero. The final Dual-Tiny probe reaches 0.553 macro AP versus 0.366 for its global fusion. The gain incorporates both the local branch and the correction head. [Bootstrap intervals](../../runs/lensnet-v3a/v2-kd-audit/paired_bootstrap_epoch_60.csv)
 
-Walidacyjne Macro AP KD osiąga 0,648 w epoce 60, a Macro F1 rośnie dalej do epoki 72 przy Macro AP 0,644. Wzrost Macro F1 pod koniec pokazuje zmianę jakości decyzji `argmax`, a najlepsze rankingi prawdopodobieństw obserwujemy wcześniej. CE wybrany w epoce 73 ma najwyższe QWK z ocenionych punktów (0,819).
+KD validation macro AP reaches 0.648 at epoch 60. Macro F1 continues improving through epoch 72, when macro AP is 0.644. The late macro F1 gain reflects better argmax decisions, while probability ranking peaks earlier. The CE-selected checkpoint at epoch 73 has the highest evaluated QWK (0.819).
 
-## Architektura i rzeczywisty koszt
+## Architecture and measured cost
 
-Każdy z 17 bloków przekazuje wspólne wejście `B×C×H×W` do pełnoszerokich filtrów depthwise `3×3`, `5×5` i `5×5, d=2`. Padding 1/2/4 zachowuje rozmiary. Trzeci filtr ma efektywne pole 9×9 i 25 uczonych współczynników na kanał. Trzy projekcje `1×1 C→1`, po jednej na gałąź, tworzą logits `B×3×H×W`. Zerowe wagi i bias ustawiają początkowo udział 1/3 dla każdej skali w każdej pozycji. Softmax po gałęziach i suma ważona korzystają z FP32 w przebiegu AMP BF16. Wynik przyjmuje dtype gałęzi przed przejściem do BN, ekspansji `1×1`, BN, GELU, projekcji `1×1`, BN, SE tam, gdzie był w V2, stochastic depth i dodania połączenia rezydualnego.
+```mermaid
+flowchart TD
+    x["Block input: B × C × H × W"] --> a["Depthwise 3 × 3, dilation 1"]
+    x --> b["Depthwise 5 × 5, dilation 1"]
+    x --> c["Depthwise 5 × 5, dilation 2"]
+    a --> gate["One 1 × 1 score per branch<br/>FP32 softmax across scales: B × 3 × H × W"]
+    b --> gate
+    c --> gate
+    a --> fuse["Per-position weighted sum<br/>B × C × H × W"]
+    b --> fuse
+    c --> fuse
+    gate --> fuse
+    fuse --> transform["Pointwise expansion and projection<br/>Stage-end SE on S2–S4, then stochastic depth"]
+    x --> sum["Residual add: B × C × H × W"]
+    transform --> sum
+```
 
-V3-A dziedziczy stem z resztą, downsampling, szerokości 64/128/288/512, głębokości 2/3/8/4, ekspansje 2/2/3/3 oraz SE na końcach S2–S4. Fuzja top-down nadal projektuje etapy do 96 kanałów, łączy GAP z attention pooling i podaje wektor 192 do pięcioklasowej głowicy.
+Each of the 17 blocks applies full-channel depthwise filters `3×3`, `5×5`, and `5×5, d=2` to the same `B×C×H×W` input. Padding 1/2/4 preserves spatial size. The third filter has a 9×9 effective receptive field and 25 learned coefficients per channel. Three `1×1 C→1` projections, one per branch, produce `B×3×H×W` logits. Zero weights and biases initialize each scale to 1/3 at every position. Branch softmax and weighted summation run in FP32 under BF16 AMP. Cast the result to the branch dtype before BN, `1×1` expansion, BN, GELU, `1×1` projection, BN, SE where present in V2, stochastic depth, and residual addition.
 
-| Moduł | Parametry V2 | Parametry V3-A | GMAC V2 | GMAC V3-A |
+V3-A inherits the residual stem, downsampling, widths 64/128/288/512, depths 2/3/8/4, expansion ratios 2/2/3/3, and SE at the ends of S2–S4. Top-down fusion still projects stages to 96 channels, combines GAP and attention pooling, and outputs a 192D vector to the five-class head.
+
+| Module | Parameters V2 | Parameters V3-A | GMAC V2 | GMAC V3-A |
 |---|---:|---:|---:|---:|
-| S1, 128×128 | 35 968 | 41 734 | 0,573 | 0,673 |
-| S2, 64×64 | 210 448 | 227 737 | 0,832 | 0,908 |
-| S3, 32×32 | 4 064 580 | 4 168 284 | 4,117 | 4,230 |
-| S4, 16×16 | 6 412 864 | 6 505 036 | 1,620 | 1,645 |
-| Stem, downsampling, fuzja i klasyfikator | 930 888 | 930 888 | 1,098 | 1,098 |
-| **Cała sieć** | **11 654 748** | **11 873 679** | **8,240** | **8,554** |
+| S1, 128×128 | 35 968 | 41 734 | 0.573 | 0.673 |
+| S2, 64×64 | 210 448 | 227 737 | 0.832 | 0.908 |
+| S3, 32×32 | 4 064 580 | 4 168 284 | 4.117 | 4.230 |
+| S4, 16×16 | 6 412 864 | 6 505 036 | 1.620 | 1.645 |
+| Stem, downsampling, fusion and classifier | 930 888 | 930 888 | 1.098 | 1.098 |
+| **Full network** | **11 654 748** | **11 873 679** | **8.240** | **8.554** |
 
-Blok z kanałami `C` ma dodatkowo `45C+3` parametrów. Koszt filtrów depthwise rośnie z 17 do 59 współczynników na kanał. Bramki dodają `3C+3` parametrów i `3CHW` MAC. Łącznie V3-A dodaje 218 931 parametrów (+1,88%) i 0,315 GMAC (+3,82%). Pomiar zlicza konwolucje, warstwy liniowe, iloczyn attention pooling i sumę ważoną długości trzy. Sam koszt konwolucji, warstw liniowych i attention pooling wynosi 8,534 GMAC dla V3-A. Softmax, operacje elementowe poza sumą skal, interpolacja, BN i ruch pamięci mają odzwierciedlenie w pomiarze czasu.
+A block with `C` channels adds `45C+3` parameters. Depthwise coefficients increase from 17 to 59 per channel. Gates add `3C+3` parameters and `3CHW` MACs. In total, V3-A adds 218,931 parameters (+1.88%) and 0.315 GMAC (+3.82%). The count includes convolutions, linear layers, attention pooling products, and the length-three weighted sum. Convolutions, linear layers, and attention pooling alone account for 8.534 GMAC in V3-A. Timing captures softmax, other elementwise operations, interpolation, BN, and memory traffic.
 
-## Benchmark i testy
+## Benchmark and tests
 
-Pomiar na RTX 4070 Ti SUPER, PyTorch 2.11.0+cu128, z wyłączonym `cudnn.benchmark`, przy tym samym cache CLAHE 512, seedzie 42, AdamW, BF16 i nauczycielu KD z epoki 4. Przepustowość treningu to mediana trzech przebiegów po 384 obrazach, z pominięciem pierwszych 64. Pomiar inferencji obejmuje wyłącznie forward studenta na tensorach CUDA 512×512 i podaje medianę 40 iteracji po 10 rozgrzewkowych. [Pomiary i profil operatorów](../../runs/lensnet-v3a/benchmark.json)
+The RTX 4070 Ti SUPER benchmark used PyTorch 2.11.0+cu128, `cudnn.benchmark` disabled, the same CLAHE 512 cache, seed 42, AdamW, BF16, and the epoch-4 KD teacher. Training throughput is the median of three runs of 384 images, excluding the first 64. Inference covers the student forward pass on 512×512 CUDA tensors and reports the median of 40 iterations after 10 warmups. [Measurements and operator profile](../../runs/lensnet-v3a/benchmark.json)
 
-| Pomiar | V2 KD | V3-A KD |
+| Measurement | V2 KD | V3-A KD |
 |---|---:|---:|
-| Fizyczny batch / akumulacja | 16 / 2 | 16 / 2 |
-| Trening, obrazy/s | 125,7 | 65,7 |
-| Szczyt alokacji / rezerwacji treningu, MiB | 4220 / 4472 | 5636 / 5858 |
-| Inferencja, batch 1, ms/batch | 14,78 | 20,92 |
-| Inferencja, batch 16, ms/batch | 22,33 | 44,71 |
+| Physical batch / accumulation | 16 / 2 | 16 / 2 |
+| Training, images/s | 125.7 | 65.7 |
+| Peak training allocation / reservation, MiB | 4220 / 4472 | 5636 / 5858 |
+| Inference, batch 1, ms/batch | 14.78 | 20.92 |
+| Inference, batch 16, ms/batch | 22.33 | 44.71 |
 
-Batch 16 zmieścił się w pamięci, a wszystkie parametry otrzymały skończone i niezerowe gradienty w benchmarku. Przepustowość spadła o około 48%. GMAC opisują arytmetykę, a czas obejmuje wykonanie trzech pełnoszerokich filtrów, operacje bramkowania i transfery danych.
+Batch size 16 fit in memory, and all parameters had finite, nonzero gradients during the benchmark. Throughput fell by about 48%. GMAC measures arithmetic, while execution time also reflects three full-channel filters, gating operations, and data movement.
 
-Smoke CUDA BF16 objął dwie epoki na 37 obrazach treningowych i 25 walidacyjnych. Przerwanie nastąpiło po atomowym zapisie pełnego stanu epoki 1, przed publikacją migawki. Standardowe `--resume` odtworzyło publikację migawki i dokończyło epokę 2. Potwierdzono sześć batchy fizycznych, cztery aktualizacje AdamW, stan schedulera, zachowanie zamrożonego nauczyciela, kontrolę funkcji straty oraz ścisłe ładowanie obu migawek i wszystkich czterech checkpointów selekcji. [Wynik smoke testu](../../runs/lensnet-v3a/smoke-16/smoke_verification.json)
+A CUDA BF16 smoke run covered two epochs on 37 training and 25 validation images. It was interrupted after the atomic full-state write for epoch 1 and before snapshot publication. The standard `--resume` recovered snapshot publication and completed epoch 2. The check verified six physical batches, four AdamW updates, scheduler state, the frozen teacher, the loss calculation, and strict loading of both snapshots and all four selected checkpoints. [Smoke results](../../runs/lensnet-v3a/smoke-16/smoke_verification.json)
 
-Regresje związane z LensNet, KD, ewaluacją, konsolą i zapisem wyników przeszły w liczbie 52 testów (33 subtesty). Pełny katalog `tests/classification` zakończył się wynikiem 117 zdanych i 3 błędów w `retinal_metric`. Ścieżki tych testów wskazują na brakujące lokalnie archiwalne artefakty `results/retinal_restoration`, `results/retinal_metric_v3` oraz `results/retinal_metric_long`.
+Regression coverage for LensNet, KD, evaluation, console output, and result writing passed 52 tests (33 subtests). The full `tests/classification` run had 117 passes and 3 errors in `retinal_metric`. Those test paths point to missing local archive artifacts under `results/retinal_restoration`, `results/retinal_metric_v3`, and `results/retinal_metric_long`.
 
-## Uruchomienie i diagnostyka
+## Run instructions and diagnostics
 
 ```powershell
 $env:EYEPACS_DATASET_ROOT = 'F:/ZPB/dataset/original'
 python scripts/train_transfer_learning.py --experiment lens_v3a_tiny_5class_kd
 ```
 
-Preset używa `clean_dataset`, cache crop → CLAHE → resize 512 i augmentacji V2 KD. Student startuje z losowych wag. Zamrożony ConvNeXt-Tiny CLAHE z epoki 4 jest przypięty przez SHA-256. Funkcja straty to `0,5 × CE + 0,5 × T² × KL` przy `T=3`. AdamW ma LR 0,0003 i weight decay 0,0001, warmup trwa 10 epok, a reszta harmonogramu używa cosine decay w horyzoncie 120 epok. Obowiązuje early stopping z patience 12 i `min_delta=0,001`. Wspólny reporter zachowuje metryki i sposób prezentacji presetu `lens_tiny_5class_kd_f2`.
+The preset uses `clean_dataset`, the crop → CLAHE → resize 512 cache, and V2 KD augmentation. The student starts from random weights. The frozen ConvNeXt-Tiny CLAHE teacher from epoch 4 is pinned by SHA-256. The loss is `0.5 × CE + 0.5 × T² × KL` at `T=3`. AdamW uses LR 0.0003 and weight decay 0.0001, with 10 warmup epochs and cosine decay over a 120-epoch horizon. Early stopping uses patience 12 and `min_delta=0.001`. The shared reporter preserves the metrics and output format of `lens_tiny_5class_kd_f2`.
 
-Run trafia do `results/classification/knowledge_distillation/lens_v3a_tiny/lens_v3a_tiny_5class_kd/<run_id>/`. `last_checkpoint.pt` jest atomowym pełnym zapisem epoki. Zapisy selektorów to `best_model.pt`, `best_macro_f1_model.pt`, `best_val_ce_model.pt` i `best_tuned_f2_model.pt`. Migawki `epoch_20.pt`, `epoch_40.pt` i `epoch_60.pt` powstają po ukończeniu odpowiednich epok. Wznowienie korzysta z `python scripts/train_transfer_learning.py --resume <run_dir>`.
+Runs are written to `results/classification/knowledge_distillation/lens_v3a_tiny/lens_v3a_tiny_5class_kd/<run_id>/`. `last_checkpoint.pt` is the atomic full-epoch state. The selected checkpoints are `best_model.pt`, `best_macro_f1_model.pt`, `best_val_ce_model.pt`, and `best_tuned_f2_model.pt`. Snapshots `epoch_20.pt`, `epoch_40.pt`, and `epoch_60.pt` are written after the corresponding epochs. Resume with `python scripts/train_transfer_learning.py --resume <run_dir>`.
 
 ```powershell
 python scripts/diagnose_lens_v3a.py --checkpoint <run_dir>/best_macro_f1_model.pt --output <run_dir>/scale_diagnostics.json --per-grade 32 --gradients
 ```
 
-Diagnostyka agreguje online histogramy wag, średnie udziały, zmienność przestrzenną i między obrazami, entropię, częstość największej wagi i udział pozycji z wagą poniżej 0,01. Dodatkowo raportuje RMS aktywacji i opcjonalnie RMS gradientów wyjść gałęzi, jąder depthwise i bramek. Statystyki wag mają przekroje per blok, etap i klasa DR0–DR4. Opcja `--uniform` zastępuje mapy wag przez 1/3 na tym samym checkpoincie, także przez API `set_uniform_scales()`. Mapy aktywacji nie są zapisywane, a trening nie uruchamia diagnostyki.
+Diagnostics aggregate weight histograms, mean branch shares, spatial and between-image variance, entropy, argmax frequency, and the share of positions with weight below 0.01 online. They also report activation RMS and optionally gradient RMS for branch outputs, depthwise kernels, and gates. Weight statistics are available by block, stage, and grade DR0–DR4. `--uniform` sets all branch weights to 1/3 on the same checkpoint, also available via `set_uniform_scales()`. Diagnostics do not save activation maps and are not run during training.
 
-Na migawce smoke z epoki 2 odczyt adaptacyjny wykazał niewielką zmienność przestrzenną i 204 skończone, niezerowe statystyki RMS gradientów. W trybie jednostajnym każda gałąź miała średni udział 1/3, zerową zmienność oraz entropię znormalizowaną 1. [Diagnostyka adaptacyjna](../../runs/lensnet-v3a/scale-adaptive-smoke.json) · [Diagnostyka jednostajna](../../runs/lensnet-v3a/scale-uniform-smoke.json)
+On the epoch-2 smoke snapshot, the adaptive readout showed small spatial variation and 204 finite, nonzero gradient RMS statistics. In uniform mode, each branch had mean weight 1/3, zero variation, and normalized entropy 1. [Adaptive diagnostics](../../runs/lensnet-v3a/scale-adaptive-smoke.json) · [Uniform diagnostics](../../runs/lensnet-v3a/scale-uniform-smoke.json)
 
-## Odtworzenie pomiarów
+## Reproducing measurements
 
 ```powershell
 python scripts/benchmark_lens_v2.py --experiment lens_v2_tiny_5class_kd --experiment lens_v3a_tiny_5class_kd --batch-size 16 --inference --repeats 3 --output runs/lensnet-v3a/benchmark.json
