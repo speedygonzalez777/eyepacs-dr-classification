@@ -26,13 +26,13 @@ def read_detail(path, size: int) -> tuple[np.ndarray, np.ndarray]:
     return cv2.cvtColor(pixels, cv2.COLOR_BGRA2RGB), pixels[:, :, 3] != 0
 
 
-def augment_pair(global_image, detail_image, support, *, use_lut=False):
-    flip = np.random.rand() < 0.5
-    angle = np.random.uniform(-15, 15)
-    zoom = np.random.uniform(1, 1.05) if np.random.rand() < 0.3 else 1.0
-    top, left = np.random.uniform(0, zoom - 1, size=2)
-    alpha = np.random.uniform(0.9, 1.1)
-    beta = np.random.uniform(-10, 10)
+def augment_pair(global_image, detail_image, support, *, use_lut=False, rng=np.random):
+    flip = rng.rand() < 0.5
+    angle = rng.uniform(-15, 15)
+    zoom = rng.uniform(1, 1.05) if rng.rand() < 0.3 else 1.0
+    top, left = rng.uniform(0, zoom - 1, size=2)
+    alpha = rng.uniform(0.9, 1.1)
+    beta = rng.uniform(-10, 10)
 
     def warp(image):
         size = image.shape[0]
