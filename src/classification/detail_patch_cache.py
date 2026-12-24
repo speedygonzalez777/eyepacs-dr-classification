@@ -34,7 +34,7 @@ def roster():
     return rows, info
 
 
-def encoders(info):
+def encoders(info, device="cuda"):
     item = torch.load(EXPORT, map_location="cpu", weights_only=True)
     if (item["smoke"] or item["run_id"] != PRETRAIN or item["epoch"] != 24
             or any(item["data"][k] != info[k] for k in ("split_sha256", "source_sha256"))):
@@ -42,7 +42,7 @@ def encoders(info):
     old = source_model(info["split_sha256"]).encoder
     new = deepcopy(old)
     new.load_state_dict(item["encoder_state_dict"], strict=True)
-    return [encoder.requires_grad_(False).eval().cuda() for encoder in (old, new)]
+    return [encoder.requires_grad_(False).eval().to(device) for encoder in (old, new)]
 
 
 def blocks(frame, info):

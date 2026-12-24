@@ -144,13 +144,14 @@ class DistillationTest(unittest.TestCase):
             self.assertFalse((continued / "epoch_01.pt").exists())
             self.assertTrue(grade_resume.load_committed_epoch(continued)["snapshot"])
             training.run_five_class(continued, resume=True)
-            self.assertIn("Train CE:", stdout.getvalue())
-            self.assertIn(" | Train KD:", stdout.getvalue())
+            self.assertNotIn("Train CE:", stdout.getvalue())
+            self.assertNotIn(" | Train KD:", stdout.getvalue())
             self.assertNotIn("Saved epoch_02.pt", stdout.getvalue())
             self.assertEqual(sorted(p.name for p in continued.glob("epoch_*.pt")), ["epoch_01.pt", "epoch_03.pt"])
             history = pd.read_csv(continued / "history.csv", float_precision="round_trip")
             pd.testing.assert_frame_equal(history, pd.read_csv(full / "history.csv", float_precision="round_trip"))
             self.assertTrue(history.train_5class_ce.equals(history.train_ce_loss))
+            self.assertTrue(history.train_kd_loss.notna().all())
             for epoch in (1, 3):
                 first, second = [torch.load(root / f"epoch_{epoch:02d}.pt", weights_only=True) for root in (full, continued)]
                 self.assertEqual(second["epoch"], epoch)

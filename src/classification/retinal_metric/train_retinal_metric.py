@@ -15,7 +15,7 @@ import pandas as pd
 import torch
 from torch.nn import functional as F
 
-
+from src.classification.training_progress import report_update
 from src.research_io import sha256_file, write_json
 from src.classification.retinal_metric.retinal_metric_data import (
     ARMS, CONFIG, TUNE_ENCODER, EyeCache, make_inputs, open_run, prepare_run, read_frame, read_json,
@@ -260,8 +260,7 @@ def _arm(root, name, cfg, prepared, device, probe):
             log.append({"update": int(step), "views": len(batch[0]), "frozen_encoder_blocks": model.encoder.frozen_blocks,
                         **stats, **_cuda_memory(device), "seconds": perf_counter() - step_start})
             if step in (1, cfg["warmup_updates"]) or step % 50 == 0 or step == len(batches):
-                print(f"{name} {step}/{len(batches)} updates, loss {stats['loss']:.5f}, "
-                      f"{log[-1]['peak_reserved_gib']:.2f} GiB reserved", flush=True)
+                report_update(name, step, len(batches), stats["loss"])
     after = _model_hashes(model)
     changes = {key: before[key] != after[key] for key in before}
     expect_changed = {"projection"} | ({"encoder_3", "encoder_4", "encoder_5"} if train_tail else set())

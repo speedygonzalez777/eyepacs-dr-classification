@@ -22,7 +22,7 @@ from src.classification.probe_detail_severity import grade_counts
 from src.classification.result_paths import resolve_result_path, result_run_directory, training_method
 from src.classification.train_convnext_tiny_5class import create_grade_model, evaluate_grades, warmup_cosine
 from src.classification.train_detail_multitask import predict_heads, train_multitask_epoch, validation_heads
-from src.classification.training import create_dataloader, set_seed, train_one_epoch
+from src.classification.training import count_parameters, create_dataloader, set_seed, train_one_epoch
 from src.classification.training_progress import (
     report_checkpoint, report_dr01_metrics, report_early_stopping, report_epoch_start, report_five_class_metrics,
 )
@@ -133,7 +133,7 @@ def run_branch(directory, branch, rosters, settings, fold, *, device="cuda"):
     for epoch in range(len(history) + 1, epochs + 1) if not stopped else ():
         set_seed(seed + epoch)
         train_loader = loader(fit, replace(config, dataloader_seed=seed + epoch), branch, fit=True)
-        report_epoch_start(epoch, epochs)
+        report_epoch_start(epoch, epochs, count_parameters(model)[1])
         model.train()
         if detail:
             mean, std = train_loader.dataset.mean.to(device), train_loader.dataset.std.to(device)
@@ -148,9 +148,9 @@ def run_branch(directory, branch, rosters, settings, fold, *, device="cuda"):
             metrics = validation_heads(predict(model, monitor_loader, device), objective, config.min_specificity)
             val_loss = metrics["val_unweighted_bce"] + .5 * metrics["val_severity_unweighted_bce"]
             metrics.update(train_weighted_bce=float(train_bce[1]), train_unweighted_bce=float(train_bce[0]))
-            report_dr01_metrics(metrics)
+            report_dr01_metrics(train_loss, val_loss, metrics)
         else:
-            metrics = evaluate_grades(model, monitor_loader, device)
+            metrics = evaluate_grades(model, monitor_loader, device, reporting_min_specificity=config.min_specificity)
             val_loss = metrics["val_5class_ce"]
             metrics["val_accuracy"] = metrics["val_5class_accuracy"]
             report_five_class_metrics({**metrics, "train_loss": train_loss})
@@ -162,10 +162,11 @@ def run_branch(directory, branch, rosters, settings, fold, *, device="cuda"):
         scheduler.step()
         atomic_save({"identity": identity, "model": model.state_dict(), "optimizer": optimizer.state_dict(),
                      "scheduler": scheduler.state_dict(), "history": history, "best_state": best_state}, path)
-        report_checkpoint(path.name, "inner_holdout_loss", val_loss)
+        if improved:
+            report_checkpoint(path, "inner_holdout_loss", val_loss)
         pd.DataFrame(history).to_csv(directory / "history.csv", index=False)
         if stopped:
-            report_early_stopping("inner patient holdout loss")
+            report_early_stopping("inner_holdout_loss", epoch=epoch, best=patience.best)
             break
     model.load_state_dict(best_state)
     frame = predict(model, loader(oof, config, branch), device)

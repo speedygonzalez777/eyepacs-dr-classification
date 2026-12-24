@@ -52,6 +52,7 @@ class TrainingConfig:
 
 
 PREPROCESSED_VARIANTS = ("crop_resize", "crop_clahe_resize")
+DR2PLUS_TARGET = "dr0_dr1_vs_dr2_dr4"
 MAX_LENS_BATCH_SIZE = 20
 MAX_SPECIALIST_BATCH_SIZE = 32
 

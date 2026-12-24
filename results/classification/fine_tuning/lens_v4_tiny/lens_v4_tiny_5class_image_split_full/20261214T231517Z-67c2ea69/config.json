@@ -1,0 +1,127 @@
+{
+  "image_v4_format": 1,
+  "experiment": "lens_v4_tiny_5class_image_split_full",
+  "run_id": "20261214T231517Z-67c2ea69",
+  "classes": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "target": "level",
+  "source": {
+    "global": {
+      "run_id": "20261210T221431Z-3a6c6509",
+      "epoch": 72,
+      "sha256": "8a14e809b007a202a2a50cd018d542b33e9c0ab28de0dfb550ad6c8c55a454e4"
+    },
+    "detail": {
+      "run_id": "20261213T171708Z-3e88747e",
+      "epoch": 35,
+      "experiment": "lens_detail_5class_multitask_1024_scratch",
+      "sha256": "83bae0b4e2df3799573242f59921231aa02a73be3aaab1c0d6ef3b08056dd2d7"
+    }
+  },
+  "data": {
+    "manifest_sha256": "eb1cff9611774ce6e66e8343d545b34fc2c17f93656bb10dad28b39aafb2e1ad",
+    "sample": null
+  },
+  "training": {
+    "variant": "split",
+    "seed": 42,
+    "epochs": 40,
+    "batch_size": 8,
+    "accumulation": 4,
+    "workers": 4,
+    "sample": null,
+    "full_split": true
+  },
+  "schedule": {
+    "openings": [
+      1,
+      6,
+      11
+    ],
+    "plan": [
+      [
+        "head",
+        0,
+        0.0003
+      ],
+      [
+        "global_readout",
+        1,
+        8e-06
+      ],
+      [
+        "detail_readout",
+        1,
+        6e-06
+      ],
+      [
+        "global_last",
+        1,
+        4e-06
+      ],
+      [
+        "detail_last",
+        1,
+        3e-06
+      ],
+      [
+        "global_middle",
+        2,
+        1e-06
+      ],
+      [
+        "detail_middle",
+        2,
+        7.5e-07
+      ],
+      [
+        "global_early",
+        2,
+        5e-07
+      ],
+      [
+        "detail_early",
+        2,
+        3.75e-07
+      ]
+    ],
+    "optimizer": "AdamW",
+    "weight_decay": 0.01,
+    "clip": 1.0,
+    "patience": 12,
+    "min_delta": 0.001,
+    "warmup_epochs": 13,
+    "precision": "cuda_bf16",
+    "augmentation": "paired_clahe_512_1024_v1",
+    "encoder_statistics": "frozen",
+    "loss": "ce5",
+    "normalization": "unaugmented_train",
+    "head": "fresh_split",
+    "head_multipliers": [
+      1.0,
+      0.2,
+      0.1
+    ],
+    "released_encoder_multiplier": 0.5,
+    "lr_schedule": "half_then_peak_per_phase_final_cosine_to_5pct",
+    "extra_selectors": [
+      [
+        "best_dr01_ap_model.pt",
+        "val_pair_01_ap",
+        1
+      ],
+      [
+        "best_roc_auc_model.pt",
+        "val_binary_roc_auc",
+        1
+      ]
+    ]
+  },
+  "checkpoint_monitor": "val_5class_macro_f1",
+  "resume_training": true
+}

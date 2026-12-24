@@ -12,6 +12,8 @@ from src.classification.binary_operating_points import optimize_binary_threshold
 from src.classification.detail_multitask import MultitaskLoss, severity_head
 from src.classification.detail_multitask_data import LOCAL_SHA, atomic_save, validation_archive
 from src.classification.detail_multitask_eval import nested_selection
+from src.classification.training import binary_validation_metrics, count_parameters
+from src.classification.training_progress import TrainingProgress, report_binary_metrics, report_epoch_start
 
 
 PROBE_EPOCHS = 30
@@ -57,20 +59,37 @@ def run_probes(cache, rosters, digest, output):
     case_probabilities = val[["patient_id", "grade", "fold", "global_label"]].assign(
         dr01_probability=dr01_pair, replay_dr01_probability=val_pair,
     )
+    val_targets = torch.from_numpy(y >= 2).double()
+    history = []
     for kind in ("linear", "mlp"):
         torch.manual_seed(42)
         head = severity_head(kind)
         loader = DataLoader(TensorDataset(train_features, targets), batch_size=256, shuffle=True,
                             generator=torch.Generator().manual_seed(42))
         optimizer = torch.optim.AdamW(head.parameters(), lr=1e-3, weight_decay=1e-4)
-        for _ in range(PROBE_EPOCHS):
-            for features, labels in loader:
-                optimizer.zero_grad(set_to_none=True)
-                loss = F.binary_cross_entropy_with_logits(
-                    head(features).flatten(), labels, pos_weight=objective.severity_pos_weight,
-                )
-                loss.backward()
-                optimizer.step()
+        print(f"Severity probe: {kind}", flush=True)
+        for epoch in range(1, PROBE_EPOCHS + 1):
+            report_epoch_start(epoch, PROBE_EPOCHS, count_parameters(head)[1])
+            total, seen = 0., 0
+            with TrainingProgress(len(loader)) as progress:
+                for features, labels in loader:
+                    optimizer.zero_grad(set_to_none=True)
+                    loss = F.binary_cross_entropy_with_logits(
+                        head(features).flatten(), labels, pos_weight=objective.severity_pos_weight,
+                    )
+                    loss.backward()
+                    optimizer.step()
+                    total += float(loss.detach()) * len(labels)
+                    seen += len(labels)
+                    progress.update(total / seen)
+            with torch.no_grad():
+                logits = head(val_features).flatten().double()
+                val_loss = F.binary_cross_entropy_with_logits(logits, val_targets).item()
+                metrics = binary_validation_metrics(val_targets.numpy(), logits.sigmoid().numpy(), .90)
+            train_loss = total / seen
+            report_binary_metrics(train_loss, val_loss, metrics)
+            history.append({"probe": kind, "epoch": epoch, "train_loss": train_loss, "val_loss": val_loss,
+                            **{f"val_{key}": value for key, value in metrics.items()}})
         with torch.no_grad():
             severity = head(val_features).flatten().double().sigmoid().numpy()
             train_bce = F.binary_cross_entropy_with_logits(head(train_features).flatten(), targets).item()
@@ -82,6 +101,7 @@ def run_probes(cache, rosters, digest, output):
             "split_sha256": digest, "state_dict": head.state_dict(),
         }, output / f"severity_{kind}.pt")
     nested, thresholds, oof = nested_selection(val, candidates, fixed_pair=.5)
+    pd.DataFrame(history).to_csv(output / "history.csv", index=False)
     case_probabilities.to_csv(output / "probe_probabilities.csv.gz")
     thresholds.to_csv(output / "probe_fold_thresholds.csv", index=False)
     oof.to_csv(output / "probe_oof.csv.gz")

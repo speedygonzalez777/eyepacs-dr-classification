@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd 
 import torch
 from torch.utils.data import Dataset
+from src.classification.fundus_augmentation import HeavyFundusAugmentation
 
 from src.data.preprocessing import PREPROCESSING_FUNCTIONS, load_rgb_image
 
@@ -22,6 +23,7 @@ class EyePACSDataset(Dataset):
         include_names: bool = False,
         use_grade_labels: bool = False,
         preprocessed_dir: Path | None = None,
+        heavy_augmentation: HeavyFundusAugmentation | None = None,
     ):
         self.labels_df = labels_df.reset_index(drop=True).copy()
         
@@ -33,6 +35,7 @@ class EyePACSDataset(Dataset):
         self.preprocessing = preprocessing
         self.image_size = image_size
         self.use_augmentations = use_augmentations
+        self.heavy_augmentation = heavy_augmentation
         self.include_names = include_names
         self.use_grade_labels = use_grade_labels
         self.mean = torch.tensor(mean, dtype=torch.float32).view(3, 1, 1)
@@ -101,9 +104,10 @@ class EyePACSDataset(Dataset):
             if image.shape != (self.image_size, self.image_size, 3):
                 raise ValueError(f"Unexpected preprocessed image dimensions: {prepared_path}")
         if self.use_augmentations:
-            image = self._apply_augmentations(image)
+            augment = self.heavy_augmentation or self._apply_augmentations
+            image = augment(image)
 
-        image = image.astype(np.float32) / 255.0
+        image = image.astype(np.float32, copy=False) / 255.0
         image = torch.from_numpy(image).permute(2, 0, 1)
 
         image = (image - self.mean) / self.std 

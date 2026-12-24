@@ -16,6 +16,7 @@ from torch import nn
 from torch.utils.tensorboard import SummaryWriter
 from torchvision import __version__ as torchvision_version
 
+from src.classification.augmentation_ablation import ablation_factors
 from src.eyepacs_paths import DATASET_MANIFESTS, PROJECT_ROOT, REFERENCE_SPLIT, TRAIN_EVAL_MANIFEST
 from src.classification.checkpoint_selection import BCE_MONITOR, F2_MONITOR
 from src.classification.detail_data import DETAIL_1024_AUGMENTATION, DetailAugmentation
@@ -49,6 +50,7 @@ from src.classification.presets import (
     LABELS_CSV,
     LENS_GENERATION_KD_EXPERIMENTS,
     LENS_V2_KD_SNAPSHOT_EPOCHS,
+    LENS_V1_AUGMENTATION_ABLATIONS,
     PLATEAU_SETTINGS,
     RUN_NAME,
     SPLIT_FRACTIONS,
@@ -71,7 +73,7 @@ from src.classification.training import (
 )
 from src.classification.saved_run import evaluate_checkpoint, evaluate_saved_run
 from src.classification.training_progress import (
-    report_checkpoint, report_dr01_metrics, report_early_stopping, report_epoch_start,
+    report_checkpoint, report_binary_metrics, report_early_stopping, report_epoch_start,
 )
 
 
@@ -186,6 +188,15 @@ def save_experiment_config(
     (output_dir / "config.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
 
+def binary_training_device(experiment, model_name):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if model_name == "convnext_tiny" and (
+        device.type != "cuda" or not torch.cuda.is_bf16_supported(including_emulation=False)
+    ):
+        raise RuntimeError(f"{experiment or model_name} requires CUDA with native BF16 support.")
+    return device
+
+
 def run_training(
     config: TrainingConfig,
     output_dir: Path,
@@ -195,11 +206,9 @@ def run_training(
 ) -> None:
     set_seed(config.random_seed)
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = binary_training_device(experiment, config.model_name)
     tiny = config.model_name == "convnext_tiny"
     tiny_partial = config.training_mode == TINY_PARTIAL
-    if tiny and (device.type != "cuda" or not torch.cuda.is_bf16_supported(including_emulation=False)):
-        raise RuntimeError(f"{experiment or config.model_name} requires CUDA with native BF16 support.")
     amp_dtype = torch.bfloat16 if tiny else None
     output_dir.mkdir(parents=True, exist_ok=False)
     efficientnet_partial = config.training_mode == EFFICIENTNET_EXPERIMENT
@@ -311,7 +320,7 @@ def run_training(
             )
         _, trainable_parameters = count_parameters(model)
         learning_rate = optimizer.param_groups[0]["lr"]
-        report_epoch_start(epoch, config.num_epochs)
+        report_epoch_start(epoch, config.num_epochs, trainable_parameters)
 
         train_loss = train_one_epoch(
             model=model,
@@ -330,11 +339,10 @@ def run_training(
             device=device, diagnostic_log=diagnostic_log, epoch=epoch,
             use_amp=not full_b3,
             amp_dtype=amp_dtype,
+            min_specificity=config.min_specificity,
         )
 
-        report_dr01_metrics({"train_weighted_bce": train_loss, "train_unweighted_bce": train_loss,
-                             "val_unweighted_bce": val_loss, "val_dr01_roc_auc": val_metrics["roc_auc"],
-                             "val_dr01_pr_auc": val_metrics["pr_auc"]})
+        report_binary_metrics(train_loss, val_loss, val_metrics)
 
         writer.add_scalar("Loss/train", train_loss, epoch)
         writer.add_scalar("Loss/val", val_loss, epoch)
@@ -431,7 +439,7 @@ def run_training(
             torch.save(checkpoint, tmp_model_path)
             tmp_model_path.replace(best_model_path)
 
-            report_checkpoint(best_model_path.name, "val_loss" if tiny else "val_roc_auc",
+            report_checkpoint(best_model_path, "val_loss" if tiny else "val_roc_auc",
                               val_loss if tiny else current_val_roc_auc)
         if not reset_patience and early_stopping_active:
             epochs_without_improvement += 1
@@ -439,7 +447,8 @@ def run_training(
         pd.DataFrame(history).to_csv(history_path, index=False)
 
         if epochs_without_improvement >= config.early_stopping_patience:
-            report_early_stopping("validation loss" if tiny else "validation ROC-AUC")
+            report_early_stopping("val_loss" if tiny else "val_roc_auc", epoch=epoch,
+                                  best=best_val_loss if tiny else best_val_roc_auc)
             break
 
     writer.close()
@@ -451,10 +460,6 @@ def run_training(
         evaluate_checkpoint(model, test_loader, device, output_dir)
 
     print("\nDone.")
-    if tiny:
-        print("Best validation loss:", best_val_loss)
-    else:
-        print("Best validation ROC-AUC:", best_val_roc_auc)
     print("Results saved to:", output_dir)
 
 
@@ -621,6 +626,9 @@ def main() -> None:
     if config.effective_batch_size and config.effective_batch_size % config.batch_size:
         parser.error(f"--batch-size must divide the effective batch size ({config.effective_batch_size})")
     dataset = args.dataset or ("clean_dataset" if timm or lens else "original" if five_class else None)
+    fixed_ablation = args.experiment in LENS_V1_AUGMENTATION_ABLATIONS
+    if fixed_ablation and (dataset != "clean_dataset" or config != FIVE_CLASS_CONFIGS[args.experiment]):
+        parser.error("The LensNet V1 augmentation ablation uses the fixed clean_dataset preset.")
     if config.model_name in LENS_GENERATION_MODELS and (
         dataset != "clean_dataset" or config.preprocessing != "crop_clahe_resize" or config.num_epochs > 120
         or config.checkpoint_monitor != FIVE_CLASS_CONFIGS[args.experiment].checkpoint_monitor
@@ -667,6 +675,7 @@ def main() -> None:
         print(json.dumps({"experiment": args.experiment, "dataset": dataset, "five_class": five_class,
                           "pretrained": pretrained, "training": asdict(config),
                           "method": method, "output_dir": str(output_dir),
+                          **({"augmentation_ablation": ablation_factors(args.experiment)} if fixed_ablation else {}),
                           **({"architecture": generation_architecture(config.model_name)}
                              if config.model_name in LENS_GENERATION_MODELS else {}),
                           **({"snapshot_epochs": LENS_V2_KD_SNAPSHOT_EPOCHS}

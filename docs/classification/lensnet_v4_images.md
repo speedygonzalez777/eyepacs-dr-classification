@@ -1,5 +1,36 @@
 # LensNet V4 — training on images
 
+## Full Split training
+
+**Completed on December 15, 2026.** [Run `20261214T231517Z-67c2ea69`](../../results/classification/fine_tuning/lens_v4_tiny/lens_v4_tiny_5class_image_split_full/20261214T231517Z-67c2ea69/) stopped at epoch 25. Epoch 10 reached 0.61046 macro F1 during partial unfreezing. The best fully open epoch was 12 at 0.60893. [Validation trajectory](../../results/classification/fine_tuning/lens_v4_tiny/lens_v4_tiny_5class_image_split_full/20261214T231517Z-67c2ea69/history.csv) · [Comparison with Frozen and independent classifiers](lensnet_v4_prediction_fusion.md)
+
+From the repository root, start or resume this single seed-42 run with `& .\scripts\run_lens_v4_images.ps1 -FullSplit`. The paired experiment described below retains its own queue. The full run uses the existing Split architecture, image loaders, optimizer groups, evaluator and reporting loop.
+
+Use the patient-disjoint `clean_dataset` development cohort (21,250 train and 4,626 validation eyes). The manifest digest must match both sources. The global input is CLAHE 512. The Detail input is CLAHE 1024 with its field-of-view mask. Use the paired transforms described below for training only.
+
+- Global starts from [V2 Tiny KD](../../results/classification/knowledge_distillation/lens_v2_tiny/lens_v2_tiny_5class_kd/20261210T221431Z-3a6c6509/best_macro_f1_model.pt), epoch 72, selected by validation macro F1 (0.6055). Remove the final linear classifier.
+- Detail starts from the [preserved five-grade MultiTask Scratch classifier](lens_detail_joint_scratch.md#preserved-five-grade-multitask-classifier-and-encoder), run `20261213T171708Z-3e88747e`, epoch 35 (AP01 0.4965). Keep its projection, EyePACS BatchNorm buffers and all 230,337 learned pooling parameters. Discard its grade head. Both files are pinned by SHA-256.
+- Initialize the three Split heads from scratch. Global supplies group masses and conditional DR2/DR3, Detail supplies conditional DR0/DR1. Before epoch 1, one frozen pass over unaugmented training images estimates the 448 feature means and population standard deviations (floor 1e-6). This avoids importing normalization fitted to another Detail encoder. Checkpoints include these buffers.
+- Optimize five-grade cross-entropy alone. There is no teacher, DDR task or feature cache. The conditional Detail term receives direct supervision on DR0/DR1 eyes. Keep encoder BatchNorm statistics fixed and encoder stochastic layers disabled throughout. Head dropout is 0.2.
+
+| Epochs | Trainable weights | Count | Peak head LR | Peak Global / Detail LR |
+|---|---|---:|---:|---|
+| 1–5 | Split heads only | 86,917 | 3e-4 | Frozen, including pooling |
+| 6–10 | Add global fusion and projection, Detail projection and pool, global stage 4 with downsampling and Detail stage 5 | 8,622,153 | 6e-5 | Readouts 8e-6 / 6e-6, last stages 4e-6 / 3e-6 |
+| 11–40 | All weights including stems | 13,711,613 | 3e-5 | Readouts 4e-6 / 3e-6, last stages 2e-6 / 1.5e-6, preceding stages 1e-6 / 7.5e-7, earlier blocks 5e-7 / 3.75e-7 |
+
+Use half the phase peak in the first epoch of each phase. Reach peak in the second and hold through the first two phases. Decay from epoch 12 to 5% of peak at epoch 40 by cosine. AdamW carries moments across releases, with weight decay 0.01 and gradient norm clipping at 1. Use BF16 encoders, FP32 heads and loss, four training workers, two validation workers and batch 8 × 4 accumulation. Each full epoch has 2,657 batches and 665 updates including a final two-eye update.
+
+The head starts at the frozen V4 learning rate. The [earlier image Split trajectory](../classification/lens_detail_lesions.md#baseline) showed increasing validation CE (0.5061 to 0.5361 between epochs 1 and 11). This motivated a separate head phase, lower encoder rates and a shorter budget. The full run still showed increasing validation CE between epochs 10 and 25.
+
+**Selection and recovery.** Maximize validation five-grade argmax macro F1 across all phases. Save every strict improvement, keeping the earliest tie. Reset only the patience reference at epoch 11. Count stale epochs from epoch 14 with min_delta 0.001 and patience 12. The earliest stop is after epoch 25. Also save the best fully open macro F1, maximum AP01 (DR1 minus DR0 log score on true DR0/DR1), binary ROC-AUC (any DR), tuned binary F2 at specificity ≥ 0.90 and minimum five-grade validation CE. The standard binary metrics use threshold 0.5. All choices use validation only.
+
+The queue stores the ID in `runs/lens-v4/image-queues/full-split-seed42/split_full.txt`. Results go to `results/classification/fine_tuning/lens_v4_tiny/lens_v4_tiny_5class_image_split_full/<run_id>/`. The atomic `last_checkpoint.pt` restores weights, optimizer, RNG, history, selectors and stopping state. Phase, rates, order and transforms follow from the saved schedule, seed and next epoch. An incomplete epoch repeats. After the first committed epoch, resume needs the images and manifest but no initialization files. A completed run is skipped.
+
+**Technical check only.** [Smoke run](../../runs/lens-v4/image-smoke/lens_v4_tiny_5class_image_split_full/20261214T220132Z-551af576/) used 8 eyes per grade per split and four epochs, with releases at epochs 2 and 3. Both transitions resumed from disk. Gradient checks passed, and Detail weights, pooling and BatchNorm buffers matched the archive exactly after epoch 1. All seven best files loaded strictly. Reloading the last checkpoint reproduced all 93 validation metrics. PyTorch 2.11.0+cu128 on an RTX 4070 Ti SUPER 16 GB peaked at 7,285 MiB allocated and 8,078 MiB reserved with batch 8 × 4 and zero loader workers. This measures a short run. It provides no estimate of full-cohort accuracy.
+
+## Earlier paired experiment
+
 ## Pico teacher evaluation
 
 Advance flat_both and split to image training without Pico. The [latest series](../../runs/lens-v4/series/20261212T211556Z-82f89510/summary.csv) evaluated seeds 42, 43, and 44. Fixed epoch 12 is the primary comparison, as specified in the [earlier protocol](lensnet_v4_boundary.md). Best-epoch results are supplementary. The frozen heads were not fine-tuned for this evaluation.
@@ -37,7 +68,7 @@ After selecting each best epoch, macro F1 was 0.6159 / 0.6143 / 0.6133, respecti
 
 The paired bootstrap sampled 2,489 validation patients with replacement over 2,000 replicates, with both eyes assigned the same multiplicity. Each replicate evaluated all models and averaged differences over seeds. Validation contains 4,626 images, including 320 DR1 and 118 DR3. Repeated selection on this cohort limits interpretation. Intervals condition on learned weights without selection adjustment. No test data was used.
 
-## Training design
+## Paired training design
 
 Both variants have 13,711,613 parameters, the same inputs, encoder initialization, and training budget. They use V2 KD epoch 72 and local Detail 1024 epoch 15, matching the original heads. The V2 checkpoint had been distilled from ConvNeXt Tiny. The new training has no active teacher. The variants differ in fusion and fitted head weights. In flat_both, all outputs see both branches. In split, conditional DR01 comes from the local branch, while group masses and conditional DR23 come from the global branch. All five grades compete in the final argmax.
 
@@ -79,7 +110,7 @@ The [GPU comparison with a different worker count](../../runs/lens-v4/image-audi
 
 Unit tests cover real encoders under CE alone, weight updates and frozen groups, the final partial window, augmentation consistency, console reporting, the schedule, validation, corrupted checkpoints, and state restoration. Test files were test_lens_v4_images, test_lens_v4, test_training_progress, test_f2_checkpoint_selection, test_detail_multitask, test_lesion_probe, test_lens_dual, test_dr01_specialist, and test_lens_dr01_hierarchy. The recorded result was 60 passing tests and 12 subtests, with an anyio plugin API deprecation warning.
 
-## Run instructions
+## Paired run instructions
 
 From the repository root, `& .\scripts\run_lens_v4_images.ps1` runs preflight, then flat_both and split in separate processes. `-CheckOnly` runs preflight alone. The IDs for both runs are in `runs/lens-v4/image-queues/paired-seed42`. Repeating the queue reuses its IDs and resumes after the last committed epoch, repeating an incomplete epoch. Completed runs are skipped. A lock prevents concurrent execution of the same queue. Use another -QueueName for a new independent queue.
 

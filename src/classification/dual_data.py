@@ -4,7 +4,7 @@ import numpy as np
 import torch
 
 from src.classification.dataset import EyePACSDataset
-from src.data.preprocessing import clahe_correction, crop_black_border, load_rgb_image, resize_image
+from src.data.preprocessing import load_rgb_image, preprocess_crop_clahe_resize_with_support
 from src.eyepacs_paths import PREPROCESSED_ROOT
 
 
@@ -13,10 +13,7 @@ def detail_cache(size: int):
 
 
 def prepare_detail(path, size: int) -> tuple[np.ndarray, np.ndarray]:
-    cropped = crop_black_border(load_rgb_image(path))
-    # CLAHE and brightness augmentation can lift zero-valued pixels.
-    support = resize_image(cropped.any(axis=-1).astype(np.float32), size) > 0
-    return resize_image(clahe_correction(cropped), size), support
+    return preprocess_crop_clahe_resize_with_support(path, size)
 
 
 def read_detail(path, size: int) -> tuple[np.ndarray, np.ndarray]:

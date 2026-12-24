@@ -11,11 +11,11 @@ from src.eyepacs_paths import PREPROCESSED_ROOT
 class ImagePairs(Dataset):
     """The sampler passes the epoch to workers so restarts need no worker RNG state."""
 
-    def __init__(self, rows, split, seed):
+    def __init__(self, rows, split, seed, *, augment=True):
         if (split not in ("train", "val") or rows.empty or not rows.split.eq(split).all()
                 or not rows.image.is_unique or not rows.level.isin(range(5)).all()):
             raise ValueError("Invalid V4 image roster")
-        self.training = split == "train"
+        self.training = split == "train" and augment
         self.seed = seed
         self.names = rows.image.tolist()
         self.labels = torch.tensor(rows.level.tolist(), dtype=torch.long)
@@ -66,8 +66,8 @@ def _worker_init(_):
     cv2.setNumThreads(1)
 
 
-def make_loader(rows, split, batch, workers, seed, *, preflight=False):
-    data = ImagePairs(rows, split, seed)
+def make_loader(rows, split, batch, workers, seed, *, preflight=False, augment=True):
+    data = ImagePairs(rows, split, seed, augment=augment)
     if preflight:
         data.verify_files()
     return DataLoader(data, batch_size=batch, sampler=EpochOrder(data) if data.training else None,

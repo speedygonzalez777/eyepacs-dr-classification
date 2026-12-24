@@ -20,7 +20,7 @@ from src.classification.probe_detail_severity import grade_counts, severity_metr
 from src.classification.result_paths import training_method
 from src.classification.train_convnext_tiny_5class import warmup_cosine
 from src.classification.train_detail_dr01 import detail_metrics
-from src.classification.training import set_seed
+from src.classification.training import count_parameters, set_seed
 from src.classification.training_progress import (
     TrainingProgress, report_checkpoint, report_dr01_metrics, report_early_stopping, report_epoch_start,
 )
@@ -182,7 +182,7 @@ def run_detail_multitask(output, config, probe_dir=PROBES):
     accumulation = 32 // config.batch_size
     with SummaryWriter(str(output / "tensorboard")) as writer:
         for epoch in range(1, config.num_epochs + 1):
-            report_epoch_start(epoch, config.num_epochs)
+            report_epoch_start(epoch, config.num_epochs, count_parameters(model)[1])
             model.train()
             train_bce = train_multitask_epoch(model, train_loader, criterion, optimizer, device, mean, std, accumulation)
             stop_scores = validation_heads(predict_heads(model, stop_loader, device), criterion, config.min_specificity)
@@ -227,15 +227,14 @@ def run_detail_multitask(output, config, probe_dir=PROBES):
             tag = f"epoch_{epoch:02d}"
             candidates[tag] = (pair, severity)
             candidate_logits[tag] = local_logits
-            report_dr01_metrics({**stats, "train_weighted_bce": stats["train_dr01_weighted_bce"],
-                                 "train_unweighted_bce": stats["train_dr01_bce"]})
+            val_loss = stats["val_unweighted_bce"] + criterion.severity_weight * stats["val_severity_unweighted_bce"]
+            report_dr01_metrics(stats["train_total_loss"], val_loss, stats)
             atomic_save(checkpoint, models / f"{tag}.pt")
-            report_checkpoint(f"epochs/{tag}.pt", "hierarchy_macro_f1", stats["hierarchy_macro_f1"])
             for monitor, filename in CHECKPOINTS.items():
                 if stats[monitor] > best.get(monitor, -np.inf):
                     atomic_save({**checkpoint, "checkpoint_monitor": monitor}, output / filename)
                     best[monitor] = stats[monitor]
-                    report_checkpoint(filename, monitor, stats[monitor])
+                    report_checkpoint(output / filename, monitor, stats[monitor])
             val.to_csv(models / f"{tag}_validation.csv.gz")
             history.append(stats)
             pd.DataFrame(history).to_csv(output / "history.csv", index=False)
@@ -243,7 +242,7 @@ def run_detail_multitask(output, config, probe_dir=PROBES):
                 writer.add_scalar(key, value, epoch)
             writer.flush()
             if patience.update(stop_auc, epoch)[1]:
-                report_early_stopping("train holdout DR0/DR1 ROC-AUC")
+                report_early_stopping("train_holdout_dr01_roc_auc", epoch=epoch, best=patience.best)
                 break
             schedule.step()
 

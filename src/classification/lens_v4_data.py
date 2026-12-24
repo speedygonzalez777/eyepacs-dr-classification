@@ -12,12 +12,20 @@ from src.classification.detail_multitask_data import LOCAL_SHA, PROBES, source_m
 from src.classification.evaluation import sha256_file
 from src.classification.grade_resume import save_checkpoint
 from src.classification.lens_v4 import BoundaryHead, EXPERIMENTS, GLOBAL_DIM, LensV4
-from src.classification.lesion_cache import LENS_SHA, blocks, cohorts, load_lens
+from src.classification.lesion_cache import LENS_PATH, LENS_SHA, blocks, cohorts, load_lens
 from src.classification.train_convnext_tiny_5class import create_grade_model
 from src.eyepacs_paths import CLASSIFICATION_RESULTS, PREPROCESSED_ROOT, PROJECT_ROOT
 
 
 ROOT = PROJECT_ROOT / "runs/lens-v4"
+DETAIL_RUN = "20261213T171708Z-3e88747e"
+DETAIL_EXPERIMENT = "lens_detail_5class_multitask_1024_scratch"
+DETAIL_EXPORT = PROJECT_ROOT / "checkpoints" / DETAIL_EXPERIMENT / DETAIL_RUN / "detail_classifier.pt"
+FULL_SOURCE = {
+    "global": dict(run_id=LENS_PATH.parent.name, epoch=72, sha256=LENS_SHA),
+    "detail": dict(run_id=DETAIL_RUN, epoch=35, experiment=DETAIL_EXPERIMENT,
+                   sha256="83bae0b4e2df3799573242f59921231aa02a73be3aaab1c0d6ef3b08056dd2d7"),
+}
 GLOBAL_CACHE = PROJECT_ROOT / "runs/fundus-lesions/clean-dataset-external-b4"
 DETAIL_CACHE = PROBES / "embeddings"
 PICO_RUN = "20261204T182219Z-45c9f263"
@@ -141,6 +149,22 @@ def prepare_teacher(sample=None):
     return path
 
 
+def full_split_model(head, digest, device):
+    """Keep the original EyePACS encoder buffers and learned pooling, discard both classifiers."""
+    from src.classification.train_detail_joint import load_classifier
+
+    if sha256_file(DETAIL_EXPORT) != FULL_SOURCE["detail"]["sha256"]:
+        raise ValueError("Unexpected archived Detail classifier")
+    local, artifact = load_classifier(DETAIL_EXPORT)
+    if (artifact["smoke"] or artifact["split_sha256"] != digest or
+            any(artifact[k] != FULL_SOURCE["detail"][k] for k in ("run_id", "epoch", "experiment"))):
+        raise ValueError("Incompatible Detail training source")
+    global_encoder = load_lens(digest, device)
+    global_encoder.classifier[-1] = nn.Identity()
+    return LensV4(global_encoder, local.encoder, local.readout.pool, head).to(
+        device=device, memory_format=torch.channels_last).eval()
+
+
 def image_model(head, digest, device):
     global_encoder = load_lens(digest, device)
     # forward_embedding stops before the last module.
@@ -150,11 +174,13 @@ def image_model(head, digest, device):
                   local.pool if local else None, head).to(device).eval()
 
 
-def load_head(run, last=False):
+def load_head(run, last=False, *, checkpoint_path=None):
     data = json.loads((run / "config.json").read_text(encoding="utf-8"))
-    path = run / ("last_checkpoint.pt" if last else "best_macro_f1_model.pt")
+    if last and checkpoint_path is not None:
+        raise ValueError("Choose either the last checkpoint or an explicit checkpoint")
+    path = checkpoint_path or run / ("last_checkpoint.pt" if last else "best_macro_f1_model.pt")
     saved = torch.load(path, weights_only=True, map_location="cpu")
-    ck = saved["checkpoint"] if last else saved
+    ck = saved.get("checkpoint", saved)
     variant = data["variant"]
     if (data.get("lens_v4_format") != 1 or data["experiment"] != EXPERIMENTS[variant]
             or ck["experiment"] != data["experiment"] or ck["teacher"] != data["teacher"]
@@ -167,8 +193,8 @@ def load_head(run, last=False):
     return head.eval(), data, ck["epoch"]
 
 
-def load_image_model(run: Path, device="cuda", *, last=False):
-    head, data, _ = load_head(run, last)
+def load_image_model(run: Path, device="cuda", *, last=False, checkpoint_path=None):
+    head, data, _ = load_head(run, last, checkpoint_path=checkpoint_path)
     _, digest = cohorts()
     if (data["data"]["manifest_sha256"] != digest or data["data"]["global_sha"] != LENS_SHA
             or data["data"]["detail_sha"] != LOCAL_SHA):

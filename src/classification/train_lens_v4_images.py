@@ -15,14 +15,16 @@ from src.classification.evaluation import sha256_file
 from src.classification.grade_resume import (
     capture_rng, commit_epoch, initialize_run, load_run, repair_epoch, restore_rng, write_run_metadata,
 )
-from src.classification.lens_v4 import EXPERIMENTS, GLOBAL_DIM
-from src.classification.lens_v4_data import ROOT, image_model, load_head, read_vectors, subset
+from src.classification.lens_v4 import BoundaryHead, DETAIL_DIM, EXPERIMENTS, GLOBAL_DIM
+from src.classification.lens_v4_data import (
+    FULL_SOURCE, ROOT, check_patients, cohorts, full_split_model, image_model, load_head, read_vectors, subset,
+)
 from src.classification.lens_v4_images import make_loader, normalization, transfer
 from src.classification.result_paths import new_run_id
 from src.classification.train_convnext_tiny_5class import _score_grades
 from src.classification.train_lens_v4 import RESULTS, ranking
 from src.classification.training_progress import (
-    TrainingProgress, report_early_stopping, report_epoch_start, report_five_class_metrics, report_patience,
+    TrainingProgress, report_early_stopping, report_epoch_start, report_five_class_metrics,
 )
 
 # Fixed epoch, matched seed and series. Never select one of the nine heads by validation score.
@@ -38,6 +40,17 @@ PLAN = (("head", 0, 6e-5), ("global_readout", 0, 1.2e-5), ("detail_readout", 0, 
         ("global_middle", 2, 3e-6), ("detail_middle", 2, 2e-6),
         ("global_early", 3, 1.5e-6), ("detail_early", 3, 1e-6))
 ANCHOR = (.10, .20)
+FULL_EXPERIMENT = IMAGE_EXPERIMENTS["split"] + "_full"
+FULL_OPEN = (1, 6, 11)
+HEAD_MULTIPLIERS = (1., .2, .1)
+ENCODER_MULTIPLIER = .5
+# First active phase and peak LR. Lower the rates again at each subsequent release.
+FULL_PLAN = (("head", 0, 3e-4), ("global_readout", 1, 8e-6), ("detail_readout", 1, 6e-6),
+             ("global_last", 1, 4e-6), ("detail_last", 1, 3e-6),
+             ("global_middle", 2, 1e-6), ("detail_middle", 2, 7.5e-7),
+             ("global_early", 2, 5e-7), ("detail_early", 2, 3.75e-7))
+FULL_EXTRA = (("best_dr01_ap_model.pt", "val_pair_01_ap", 1),
+              ("best_roc_auc_model.pt", "val_binary_roc_auc", 1))
 
 
 @dataclass(frozen=True)
@@ -49,21 +62,32 @@ class ImageConfig:
     accumulation: int = 4
     workers: int = 4
     sample: int | None = None
+    full_split: bool = False
 
     def __post_init__(self):
-        if self.variant not in SOURCES or not 0 <= self.seed < 2**32:
+        if self.variant not in SOURCES or not 0 <= self.seed < 2**32 or (self.full_split and self.variant != "split"):
             raise ValueError("Invalid image experiment or seed")
         if min(self.batch_size, self.accumulation) < 1 or self.workers < 0:
             raise ValueError("Invalid image batching")
         if self.sample is None:
-            if not OPEN[-1] <= self.epochs <= 80:
+            if not self.openings[-1] <= self.epochs <= 80:
                 raise ValueError("Training must reach the final phase and stop by epoch 80")
         elif not (1 <= self.sample <= 64 and self.epochs == 4):
-            raise ValueError("Smoke uses four short phases with 1 to 64 images per grade")
+            raise ValueError("Smoke uses four epochs with 1 to 64 images per grade")
 
     @property
     def openings(self):
+        if self.full_split:
+            return FULL_OPEN if self.sample is None else (1, 2, 3)
         return OPEN if self.sample is None else (1, 2, 3, 4)
+
+    @property
+    def experiment(self):
+        return FULL_EXPERIMENT if self.full_split else IMAGE_EXPERIMENTS[self.variant]
+
+    @property
+    def plan(self):
+        return FULL_PLAN if self.full_split else PLAN
 
 
 def setup(seed):
@@ -79,6 +103,12 @@ def setup(seed):
 
 
 def initialize(cfg, device):
+    if cfg.full_split:
+        rows, data = full_roster(cfg)
+        dim = GLOBAL_DIM + DETAIL_DIM
+        head = BoundaryHead("split", torch.zeros(dim), torch.ones(dim))
+        model = full_split_model(head, data["manifest_sha256"], device)
+        return model, rows, None, data, FULL_SOURCE
     rows, vectors, data = read_vectors()
     run_id, digest = SOURCES[cfg.variant]
     source = RESULTS / EXPERIMENTS[cfg.variant] / run_id
@@ -99,7 +129,26 @@ def initialize(cfg, device):
     return model, selected, anchors, data, source_info
 
 
-def build_optimizer(model):
+def full_roster(cfg):
+    rows, digest = cohorts()
+    check_patients(rows)
+    return subset(rows, cfg.sample), dict(manifest_sha256=digest, sample=cfg.sample)
+
+
+@torch.no_grad()
+def fit_normalization(model, frame, cfg, device):
+    """Fit the same per-feature normalization as frozen V4 on the new encoder pair."""
+    loader = make_loader(frame, "train", cfg.batch_size, cfg.workers, cfg.seed, augment=False)
+    norm = normalization(device)
+    model.eval()
+    features = torch.cat([model.features(*transfer(batch, device, norm)[0]).cpu() for batch in loader])
+    if not torch.isfinite(features).all():
+        raise FloatingPointError("Non-finite training features")
+    model.head.center.copy_(features.mean(0))
+    model.head.scale.copy_(features.std(0, unbiased=False).clamp_min(1e-6))
+
+
+def build_optimizer(model, plan=PLAN):
     g, local = model.global_encoder, model.local_encoder
     modules = {
         "head": [model.head],
@@ -113,7 +162,7 @@ def build_optimizer(model):
         "detail_early": [local.stem, *local.stages[:3]],
     }
     groups = []
-    for name, phase, lr in PLAN:
+    for name, phase, lr in plan:
         params = [p for module in modules[name] for p in module.parameters()]
         groups.append(dict(name=name, phase=phase, peak=lr, lr=0., params=params))
     ids = [id(p) for group in groups for p in group["params"]]
@@ -127,16 +176,25 @@ def configure_epoch(optimizer, cfg, epoch):
     if not 1 <= epoch <= cfg.epochs:
         raise ValueError("Epoch outside schedule")
     rates = {}
+    phase = max(i for i, first in enumerate(cfg.openings) if epoch >= first)
     for group in optimizer.param_groups:
         first = cfg.openings[group["phase"]]
         active = epoch >= first
         for p in group["params"]:
             p.requires_grad_(active)
             p.grad = None
-        # Each newly released group ramps independently, then decays to 5%.
-        progress = max(0, epoch-first-1) / max(1, cfg.epochs-first-1)
+        peak = group["peak"]
+        if cfg.full_split:
+            if group["name"] == "head":
+                peak *= HEAD_MULTIPLIERS[phase]
+            elif phase > group["phase"]:
+                peak *= ENCODER_MULTIPLIER
+            first = cfg.openings[phase]
+        # Full Split warms up each phase and decays only during end-to-end tuning.
+        decay = not cfg.full_split or phase == len(cfg.openings) - 1
+        progress = max(0, epoch-first-1) / max(1, cfg.epochs-first-1) if decay else 0.
         ramp = min(1., (epoch-first+1)/2) if active else 0.
-        lr = group["peak"] * ramp * (.05 + .95 * (1 + math.cos(math.pi * progress)) / 2)
+        lr = peak * ramp * (.05 + .95 * (1 + math.cos(math.pi * progress)) / 2)
         group["lr"] = rates["lr_" + group["name"]] = lr
     return rates
 
@@ -159,9 +217,13 @@ def train_batches(model, loader, anchors, optimizer, device, accumulation, *, au
     with TrainingProgress(len(loader)) as progress:
         for i, batch in enumerate(loader, 1):
             images, labels, ids = transfer(batch, device, norm)
-            target = anchors[ids].to(device, non_blocking=True)
-            z = model.features(*images)
-            parts = loss_components(model.head(z), labels, z, target)
+            if anchors is None:
+                ce = F.cross_entropy(model(*images), labels)
+                parts = (ce, ce)
+            else:
+                target = anchors[ids].to(device, non_blocking=True)
+                z = model.features(*images)
+                parts = loss_components(model.head(z), labels, z, target)
             values = torch.stack(parts).detach().cpu().numpy()
             if not np.isfinite(values).all():
                 raise FloatingPointError("Non-finite image loss")
@@ -169,7 +231,7 @@ def train_batches(model, loader, anchors, optimizer, device, accumulation, *, au
             (parts[0] * n).backward()
             window += n
             seen += n
-            total += values * n
+            total[:len(values)] += values * n
             if i % accumulation == 0 or i == len(loader):
                 active = [p for p in model.parameters() if p.grad is not None]
                 torch._foreach_mul_([p.grad for p in active], 1. / window)
@@ -183,8 +245,10 @@ def train_batches(model, loader, anchors, optimizer, device, accumulation, *, au
             progress.update(total[0] / seen)
     if not seen or window:
         raise RuntimeError("Empty or incomplete epoch")
-    scores = dict(zip(("train_loss", "train_5class_ce", "train_global_drift", "train_detail_drift"),
-                      (total / seen).tolist(), strict=True))
+    names = ("train_loss", "train_5class_ce")
+    if anchors is not None:
+        names += ("train_global_drift", "train_detail_drift")
+    scores = dict(zip(names, (total[:len(names)] / seen).tolist(), strict=True))
     return dict(scores, physical_batches=len(loader), optimizer_steps=steps, train_images=seen)
 
 
@@ -209,6 +273,7 @@ def validate(model, loader, device):
     metrics.update(ranking(z, y.numpy()))
     return metrics
 
+
 def new_selection(cfg):
     # Keep the global maximum for checkpointing. Start a fresh patience reference after release.
     return CheckpointSelection(MACRO_F1_MONITOR, .001, 12, cfg.openings[-1]+2)
@@ -216,17 +281,26 @@ def new_selection(cfg):
 
 def load_image_checkpoint(path, device="cpu"):
     """Load a published or resumable image checkpoint, without any feature/teacher cache."""
-    from src.classification.lens_dual import DetailEncoder, DetailPooling
-    from src.classification.lens_net_v2 import LENSGenerationNet, LENS_V2
-    from src.classification.lens_v4 import BoundaryHead, LensV4
-
     state = torch.load(path, weights_only=True, map_location="cpu", mmap=True)
     saved = state.get("checkpoint", state)
+    return model_from_checkpoint(saved, device)
+
+
+def model_from_checkpoint(saved, device):
+    from src.classification.lens_dual import DetailEncoder, DetailPooling
+    from src.classification.lens_net_v2 import LENSGenerationNet, LENS_V2
+    from src.classification.lens_v4 import LensV4
+
     variants = [name for name, experiment in IMAGE_EXPERIMENTS.items() if saved["experiment"] == experiment]
+    full = saved["experiment"] == FULL_EXPERIMENT
+    if full:
+        variants = ["split"]
     if not variants or saved["split_sha256"] != saved["data"]["manifest_sha256"]:
         raise ValueError("Invalid V4 image checkpoint")
     variant = variants[0]
-    if (saved["source"]["run_id"], saved["source"]["sha256"]) != SOURCES[variant]:
+    if full and saved["source"] != FULL_SOURCE:
+        raise ValueError("Mismatched full Split sources")
+    if not full and (saved["source"]["run_id"], saved["source"]["sha256"]) != SOURCES[variant]:
         raise ValueError("Mismatched V4 source")
     weights = saved["model_state_dict"]
     head = BoundaryHead(variant, weights["head.center"], weights["head.scale"])
@@ -242,8 +316,11 @@ def select_epoch(cfg, selection, best, scores, epoch):
         selection.reset_patience()
     improved, stop = selection.update(scores[MACRO_F1_MONITOR], epoch)
     selectors = {"best_model.pt": MACRO_F1_MONITOR, "best_macro_f1_model.pt": MACRO_F1_MONITOR} if improved else {}
-    for filename, monitor, direction in (("best_val_ce_model.pt", GRADE_CE_MONITOR, -1),
-                                         ("best_tuned_f2_model.pt", F2_MONITOR, 1)):
+    secondary = (("best_val_ce_model.pt", GRADE_CE_MONITOR, -1),
+                 ("best_tuned_f2_model.pt", F2_MONITOR, 1))
+    if cfg.full_split:
+        secondary += FULL_EXTRA
+    for filename, monitor, direction in secondary:
         if direction * scores[monitor] > best.get(monitor, -math.inf):
             selectors[filename] = monitor
             best[monitor] = direction * scores[monitor]
@@ -254,12 +331,23 @@ def select_epoch(cfg, selection, best, scores, epoch):
 
 
 def protocol(cfg, run, source, data):
-    return dict(image_v4_format=1, experiment=IMAGE_EXPERIMENTS[cfg.variant], run_id=run.name,
-                classes=list(range(5)), target="level", source=source, data=data, training=asdict(cfg),
-                schedule=dict(openings=list(cfg.openings), plan=[list(p) for p in PLAN], anchor=list(ANCHOR),
-                              optimizer="AdamW", weight_decay=.01, clip=1., patience=12, min_delta=.001,
-                              warmup_epochs=cfg.openings[-1]+2, precision="cuda_bf16",
-                              augmentation="paired_clahe_512_1024_v1", encoder_statistics="frozen"),
+    training = asdict(cfg)
+    if not cfg.full_split:
+        del training["full_split"]  # Keep the original paired run format resumable.
+    schedule = dict(openings=list(cfg.openings), plan=[list(p) for p in cfg.plan],
+                    optimizer="AdamW", weight_decay=.01, clip=1., patience=12, min_delta=.001,
+                    warmup_epochs=cfg.openings[-1]+2, precision="cuda_bf16",
+                    augmentation="paired_clahe_512_1024_v1", encoder_statistics="frozen")
+    if cfg.full_split:
+        schedule.update(loss="ce5", normalization="unaugmented_train", head="fresh_split",
+                        head_multipliers=list(HEAD_MULTIPLIERS), released_encoder_multiplier=ENCODER_MULTIPLIER,
+                        lr_schedule="half_then_peak_per_phase_final_cosine_to_5pct",
+                        extra_selectors=[list(item) for item in FULL_EXTRA])
+    else:
+        schedule["anchor"] = list(ANCHOR)
+    return dict(image_v4_format=1, experiment=cfg.experiment, run_id=run.name,
+                classes=list(range(5)), target="level", source=source, data=data, training=training,
+                schedule=schedule,
                 checkpoint_monitor=MACRO_F1_MONITOR, resume_training=True)
 
 
@@ -273,7 +361,7 @@ def restore(state, metadata, model, optimizer, selection, device):
         raise ValueError("Inconsistent V4 image checkpoint")
     model.load_state_dict(saved["model_state_dict"], strict=True)
     optimizer.load_state_dict(saved["optimizer_state_dict"])
-    if [(g["name"], g["phase"], g["peak"]) for g in optimizer.param_groups] != list(PLAN):
+    if [[g["name"], g["phase"], g["peak"]] for g in optimizer.param_groups] != metadata["schedule"]["plan"]:
         raise ValueError("Inconsistent optimizer groups")
     selection.load_state_dict(state["early_stopping"])
     restore_rng(state["rng"], device)
@@ -305,13 +393,18 @@ def train(cfg=None, *, run=None, run_id=None, until=None):
     if until is not None and (cfg.sample is None or not 1 <= until <= cfg.epochs):
         raise ValueError("Partial runs are reserved for smoke tests")
     device = setup(cfg.seed)
-    model, rows, anchors, data, source = initialize(cfg, device)
-    optimizer = build_optimizer(model)
+    if cfg.full_split and state is not None:
+        rows, data = full_roster(cfg)
+        anchors, source = None, FULL_SOURCE
+        model = model_from_checkpoint(state["checkpoint"], device)
+    else:
+        model, rows, anchors, data, source = initialize(cfg, device)
+    optimizer = build_optimizer(model, cfg.plan)
     selection = new_selection(cfg)
     history, best, start = [], {}, 1
     if run is None:
         root = RESULTS if cfg.sample is None else ROOT / "image-smoke"
-        run = root / IMAGE_EXPERIMENTS[cfg.variant] / (run_id or new_run_id())
+        run = root / cfg.experiment / (run_id or new_run_id())
         metadata = protocol(cfg, run, source, data)
         initialize_run(run, metadata)
     elif metadata != protocol(cfg, run, source, data):
@@ -327,6 +420,8 @@ def train(cfg=None, *, run=None, run_id=None, until=None):
     print(f"Run directory: {run}", flush=True)
     training = make_loader(rows["train"], "train", cfg.batch_size, cfg.workers, cfg.seed, preflight=True)
     val = make_loader(rows["val"], "val", cfg.batch_size, min(cfg.workers, 2), cfg.seed, preflight=True)
+    if cfg.full_split and start == 1:
+        fit_normalization(model, rows["train"], cfg, device)
     for epoch in range(start, (until or cfg.epochs)+1):
         training.sampler.epoch = epoch
         rates = configure_epoch(optimizer, cfg, epoch)
@@ -346,7 +441,6 @@ def train(cfg=None, *, run=None, run_id=None, until=None):
         commit_epoch(run, saved, history, selectors,
                      dict(metadata=metadata, early_stopping=selection.state_dict(), best=best,
                           stopped=stop, rng=capture_rng(device)))
-        report_patience(selection.stale_epochs, selection.min_delta, selection.patience)
         if stop:
             report_early_stopping(MACRO_F1_MONITOR, epoch=epoch, best=selection.best)
             break

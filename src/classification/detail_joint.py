@@ -28,6 +28,8 @@ from src.eyepacs_paths import CLASSIFICATION_RESULTS, PROJECT_ROOT
 ARMS = ("classification", "multitask")
 EXPERIMENTS = {arm: f"lens_detail_5class_{arm}_1024" for arm in ARMS}
 SCRATCH_EXPERIMENTS = {arm: f"{name}_scratch" for arm, name in EXPERIMENTS.items()}
+DR01_EXPERIMENTS = {arm: f"lens_detail_dr01_{arm}_1024_scratch" for arm in ARMS}
+DR01_ROOT = CLASSIFICATION_RESULTS / "from_scratch/lens_detail"
 WORK = PROJECT_ROOT / "runs/lens_detail_joint"
 POOL_FILE = ROOT / "lens_detail_5class_repool_detail/20261213T011633Z-511d2c40/last_checkpoint.pt"
 POOL_SHA = "e8cca93404d4af87688ffcf25fe6f8fffe5236df7d566a2e9ac91ac8a32239b3"
@@ -81,6 +83,11 @@ class ScratchProtocol(Protocol):
     min_delta: float = .001
 
 
+@dataclass(frozen=True)
+class DR01ScratchProtocol(ScratchProtocol):
+    """Keep the Scratch optimization protocol and restrict EyePACS to DR0/DR1."""
+
+
 def setup(seed):
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
         raise RuntimeError("CUDA with BF16 is required")
@@ -92,12 +99,18 @@ def setup(seed):
     torch.backends.cudnn.benchmark = False
 
 
-def inputs(smoke=False, verify=False, *, with_ddr=True):
+def inputs(smoke=False, verify=False, *, with_ddr=True, dr01=False):
     rows, digest = cohorts(8 if smoke else None)
     if (set(rows["train"].patient_id) & set(rows["val"].patient_id) or any(
             not frame.split.eq(split).all() or not frame.image.is_unique or set(frame.level) != set(range(5))
             for split, frame in rows.items())):
         raise ValueError("Invalid development roster")
+    if dr01:
+        rows = {split: frame.loc[frame.level.isin((0, 1))] for split, frame in rows.items()}
+        expected = {"train": {0: 15477, 1: 1535}, "val": {0: 3381, 1: 320}}
+        if not smoke and any(frame.level.value_counts().to_dict() != expected[split]
+                             for split, frame in rows.items()):
+            raise ValueError("Unexpected clean_dataset DR0/DR1 roster")
     if not with_ddr:
         return rows, {"train": [], "val": []}, digest
     # Use only the DDR folds, never the IDRiD transfer set.
@@ -148,11 +161,12 @@ def loaders(frame, external, cfg, joint):
 
 class DetailGrades(nn.Module):
     """The exported architecture contains no localization layers."""
-    def __init__(self, encoder=None, *, update_bn=False):
+    def __init__(self, encoder=None, *, update_bn=False, dr01=False):
         super().__init__()
         self.encoder = DetailEncoder() if encoder is None else encoder
         self.readout = PoolClassifier()
         self.update_bn = update_bn
+        self.dr01 = dr01
 
     def train(self, mode=True):
         super().train(mode)
@@ -165,7 +179,8 @@ class DetailGrades(nn.Module):
     def forward(self, image, support):
         embedding = encode_detail(self.encoder, self.readout.pool, image, support)[0]
         with torch.autocast(image.device.type, enabled=False):
-            return self.readout.head(embedding.float())
+            logits = self.readout.head(embedding.float())
+        return logits[:, :2] if self.dr01 else logits
 
 
 def fingerprint(model):
@@ -227,7 +242,8 @@ class DomainBatchNorm:
 
 def initialize(digest, joint, cfg=None):
     if isinstance(cfg, ScratchProtocol):
-        model = DetailGrades(update_bn=True).to(DEVICE, memory_format=torch.channels_last).train()
+        model = DetailGrades(update_bn=True, dr01=isinstance(cfg, DR01ScratchProtocol))
+        model.to(DEVICE, memory_format=torch.channels_last).train()
         initial = fingerprint(model)
         aux = None
         if joint:
@@ -321,8 +337,15 @@ def ddr_bn_context(aux, training):
     return aux.ddr_bn.use(training) if hasattr(aux, "ddr_bn") else nullcontext()
 
 
+def dr01_margin(logits):
+    return logits[:, 1] - logits[:, 0]
+
+
 def conditional_loss(z, y, denominators):
-    """Microbatch contribution to the exact previous 5-class + 01/23 objective."""
+    """Scale each microbatch loss by the full accumulation window."""
+    if z.shape[1] == 2:
+        bce = F.binary_cross_entropy_with_logits(dr01_margin(z), y.to(z.dtype), reduction="sum") / denominators[0]
+        return bce, bce
     ce = F.cross_entropy(z, y, reduction="sum") / denominators[0]
     total = ce
     for i, (low, weight) in enumerate(((0, .5), (2, .25)), 1):
@@ -356,7 +379,9 @@ def update(model, aux, optimizer, window, external, norm, cfg, task_seed, progre
     """One optimizer step. Consume EyePACS first, then DDR to avoid retaining two graphs."""
     optimizer.zero_grad(set_to_none=True)
     labels = torch.cat([b[2] for b in window])
-    counts = (len(labels), max(1, int((labels < 2).sum())), max(1, int(((labels >= 2) & (labels <= 3)).sum())))
+    counts = (len(labels),)
+    if not isinstance(cfg, DR01ScratchProtocol):
+        counts += (max(1, int((labels < 2).sum())), max(1, int(((labels >= 2) & (labels <= 3)).sum())))
     totals = torch.zeros(2, device=DEVICE)
     for rgb, support, y, _ in window:
         image = specialist_normalize(rgb.to(DEVICE, non_blocking=True), *norm)

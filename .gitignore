@@ -19,6 +19,7 @@ datasets/
 !/results/classification/**/config.json
 !/results/classification/**/history.csv
 !/results/classification/**/test_results.csv
+!/results/classification/final_test_results.csv
 !/results/classification/**/diagnosis.json
 !/results/classification/**/numerics.jsonl
 !/results/classification/path_migrations.json

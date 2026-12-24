@@ -18,8 +18,7 @@ from src.classification.lens_detail_lesions import LesionPretext, forward_batch
 from src.classification.lesion_cache import cohorts
 from src.classification.result_paths import new_run_id
 from src.classification.training_progress import (
-    TrainingProgress, report_checkpoint, report_early_stopping, report_epoch_metrics,
-    report_epoch_start, report_patience,
+    TrainingProgress, report_early_stopping, report_epoch_start, report_losses,
 )
 from src.eyepacs_paths import CLASSIFICATION_RESULTS
 
@@ -182,7 +181,6 @@ def finalize(run, model, cfg, data, rows, device, history):
     tmp.write_text(json.dumps(out, indent=2))
     tmp.replace(run / "external.json")
     save_checkpoint(run / EXPORT, {**out, "encoder_state_dict": model.encoder.state_dict()})
-    report_checkpoint(EXPORT)
 
 
 def train(cfg=None, *, run=None, until=None):
@@ -233,7 +231,7 @@ def train(cfg=None, *, run=None, until=None):
         scores.update(validate(model, val, device, "val"))
         scores.update(epoch=epoch, trainable_parameters=count, learning_rate=rates["lr_head"], **rates)
         history.append(scores)
-        report_epoch_metrics(scores, "Train loss: {train_loss:.4f}", "Val loss: {val_loss:.4f}")
+        report_losses(scores["train_loss"], scores["val_loss"])
         current = scores[MONITOR]
         selectors = {BEST: MONITOR} if current > best else {}
         best = max(best, current)
@@ -248,7 +246,6 @@ def train(cfg=None, *, run=None, until=None):
         commit_epoch(run, saved, history, selectors,
                      dict(metadata=metadata, early_stopping=dict(reference=reference, stale=stale),
                           stopped=stop, rng=capture_rng(device)))
-        report_patience(stale, cfg.delta, cfg.patience)
         if stop:
             report_early_stopping(MONITOR, epoch=epoch, best=best)
             break

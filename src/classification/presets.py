@@ -120,6 +120,17 @@ LENS_F2_CONFIGS.update(
     ),
     lens_tiny_5class_no_clahe_f2=replace(LENS_F2_CONFIGS["lens_tiny_5class_f2"], preprocessing="crop_resize"),
 )
+# Each pair is (heavy augmentation, class balancing).
+LENS_V1_AUGMENTATION_ABLATIONS = {
+    "lens_tiny_5class_aug_ablation_baseline": (False, False),
+    "lens_tiny_5class_aug_ablation_oversampling": (False, True),
+    "lens_tiny_5class_aug_ablation_heavy": (True, False),
+    "lens_tiny_5class_aug_ablation_heavy_oversampling": (True, True),
+}
+LENS_V1_AUGMENTATION_REFERENCE = "lens_tiny_5class_f2"
+LENS_V1_AUGMENTATION_CONFIG = replace(
+    with_preprocessed_input(LENS_F2_CONFIGS[LENS_V1_AUGMENTATION_REFERENCE]), persistent_workers=False,
+)
 LENS_TINY_KD_F2_CONFIG = replace(
     LENS_F2_CONFIGS["lens_tiny_5class_f2"],
     kd_teacher_run="results/classification/transfer_learning/convnext_tiny/convnext_tiny_5class/20261204T175843Z-2f30a63e",
@@ -147,6 +158,7 @@ FIVE_CLASS_CONFIGS = {
     "convnext_tiny_5class_no_clahe": NO_CLAHE_CONFIG,
     **LENS_CONFIGS,
     **LENS_F2_CONFIGS,
+    **dict.fromkeys(LENS_V1_AUGMENTATION_ABLATIONS, LENS_V1_AUGMENTATION_CONFIG),
     **{f"{name}_5class": replace(LENS_GENERATION_CONFIG, model_name=name) for name in LENS_GENERATION_MODELS},
     LENS_V2_KD_EXPERIMENT: LENS_V2_KD_CONFIG,
     LENS_V3A_KD_EXPERIMENT: replace(LENS_V2_KD_CONFIG, model_name=LENS_V3A),

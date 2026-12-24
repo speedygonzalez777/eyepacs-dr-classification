@@ -13,6 +13,7 @@ from torch.nn import functional as F
 from torch.utils.tensorboard import SummaryWriter
 from torchvision.models import ConvNeXt_Tiny_Weights, convnext_tiny
 
+from src.classification.augmentation_ablation import ablation_plan
 from src.classification.binary_operating_points import binary_operating_metrics, f2_from_counts, optimize_binary_threshold
 from src.classification.checkpoint_selection import (
     DR01_AUC_MONITOR, DR01_BCE_MONITOR, F2_MONITOR, GRADE_CE_MONITOR, MACRO_F1_MONITOR,
@@ -26,6 +27,7 @@ from src.classification.dr01_specialist import (
 from src.classification.dual_loss import DualGradeLoss
 from src.classification.dual_data import specialist_normalization, transfer_specialist_inputs
 from src.classification.evaluation import read_dataset, sha256_file, verify_checkpoint
+from src.classification.fundus_augmentation import HeavyFundusAugmentation
 from src.classification.grade_metrics import SPECIFICITIES, dr01_metrics, grading_metrics
 from src.classification.grade_resume import (
     ResumeError, capture_rng, commit_epoch, initialize_run, load_run, repair_epoch, restore_rng, write_run_metadata,
@@ -49,6 +51,7 @@ from src.classification.presets import (
     LENS_GENERATION_KD_EXPERIMENTS,
     LENS_V2_KD_SNAPSHOT_EPOCHS,
     LENS_V3A_KD_EXPERIMENT,
+    LENS_V1_AUGMENTATION_ABLATIONS,
     TINY_CONFIG,
 )
 from src.classification.architectures import IMAGENET_WEIGHTS, TIMM_MODELS
@@ -65,8 +68,7 @@ from src.classification.training import (
     train_one_epoch,
 )
 from src.classification.training_progress import (
-    report_five_class_metrics as print_epoch_scores,
-    report_early_stopping, report_epoch_start, report_patience,
+    report_early_stopping, report_epoch_start, report_five_class_metrics,
 )
 
 
@@ -190,8 +192,11 @@ def evaluate_grades(model, loader, device, split: str = "val", *,
                     min_specificity: float | None = None,
                     decision_threshold: float | None = None,
                     branch_validation: dict | None = None,
+                    reporting_min_specificity: float | None = None,
+                    predictions: list | None = None,
                     attention_output: Path | None = None) -> dict[str, float | None]:
-    if min_specificity is not None and (split != "val" or decision_threshold is not None):
+    if ((min_specificity is not None or reporting_min_specificity is not None)
+            and (split != "val" or decision_threshold is not None)):
         raise ValueError("Binary threshold fitting is only allowed on validation without a supplied threshold.")
     model.eval()
     specialist = isinstance(model, LensDR01Specialist)
@@ -223,6 +228,8 @@ def evaluate_grades(model, loader, device, split: str = "val", *,
                 batches.append((ce, bce, strict.cpu().numpy(), probs, margin))
                 continue
             logits = logits.float()
+            if predictions is not None and not name:
+                predictions.append((logits.cpu(), labels.cpu(), extra[0]))
             probs = logits.softmax(dim=1)
             # log[P(DR) / P(no DR)] directly from the five logits.
             dr_logits = torch.logsumexp(logits[:, 1:] - logits[:, :1], dim=1)
@@ -255,7 +262,10 @@ def evaluate_grades(model, loader, device, split: str = "val", *,
                 if validation.get(f"val_{name}dr01_threshold_at_specificity_{target}") is not None
             }
             cutoff = validation.get(f"val_{name}binary_tuned_threshold")
-        scores = _score_grades(batches, targets, split, thresholds, min_specificity, cutoff)
+        specificity = min_specificity
+        if not name and specificity is None:
+            specificity = reporting_min_specificity
+        scores = _score_grades(batches, targets, split, thresholds, specificity, cutoff)
         if specialist:
             scores.update(_specialist_metrics(groups, name, targets, np.concatenate(routes), split))
         metrics.update({f"{split}_{name}{key.removeprefix(split + '_')}": val for key, val in scores.items()})
@@ -366,20 +376,29 @@ def warmup_cosine(epoch_index: int, warmup: int, epochs: int) -> float:
     return (1 + math.cos(math.pi * (epoch_index - warmup) / max(1, epochs - warmup))) / 2
 
 
+def grade_training_device(experiment, require_bf16):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    amp_dtype = grade_amp_dtype(device)
+    if require_bf16 and (device.type != "cuda" or amp_dtype != torch.bfloat16):
+        raise RuntimeError(f"{experiment} requires CUDA with native BF16 support.")
+    return device, amp_dtype
+
+
 def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str | None = None,
                    *, no_clahe: bool = False, pretrained: bool = True, preprocessed: bool = False,
-                   config: TrainingConfig | None = None, resume: bool = False) -> None:
+                   config: TrainingConfig | None = None, resume: bool = False, paired=None) -> None:
     state = None
     if resume:
         saved, state, restore_config = load_run(output_dir)
         experiment = experiment or saved["experiment"]
-        if experiment not in FIVE_CLASS_CONFIGS or experiment != saved["experiment"]:
+        if (experiment not in FIVE_CLASS_CONFIGS and paired is None) or experiment != saved["experiment"]:
             raise ResumeError("Resume requires a saved run from the five-grade training pipeline.")
         dataset = dataset or saved["data"]["dataset"]
         pretrained = saved["pretrained_weights"] is not None
         config = config or TrainingConfig(**saved.get("resume_training", saved["training"]))
     experiment = experiment or "convnext_tiny_5class"
     config = config or FIVE_CLASS_CONFIGS[experiment]
+    fixed_ablation = experiment in LENS_V1_AUGMENTATION_ABLATIONS
     new_generation = config.model_name in LENS_GENERATION_MODELS
     if preprocessed and not new_generation:
         config = with_preprocessed_input(config)
@@ -393,7 +412,8 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
     monitor = config.checkpoint_monitor
     optimize_f2 = monitor == F2_MONITOR or specialist
     tune_f2 = optimize_f2 or new_generation
-    distilling = config.kd_teacher_run is not None
+    cached_kd = paired is not None and paired.arm == "kd"
+    distilling = config.kd_teacher_run is not None or cached_kd
     generation_kd_model = LENS_GENERATION_KD_EXPERIMENTS.get(experiment)
     snapshot_epochs = LENS_V2_KD_SNAPSHOT_EPOCHS if generation_kd_model else ()
     auxiliary = bool(config.ordinal_loss_weight or config.dr01_loss_weight)
@@ -402,8 +422,8 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
         raise ValueError(f"{experiment} requires {generation_kd_model} and reference KD (T=3, weight=0.5).")
     if new_generation and (
         dataset not in (None, "clean_dataset") or config.preprocessing != "crop_clahe_resize"
-        or config.training_mode != "from_scratch" or config.image_size != 512 or auxiliary
-        or (distilling and not generation_kd_model)
+        or config.training_mode != ("full_finetune" if paired else "from_scratch") or config.image_size != 512 or auxiliary
+        or (distilling and not (generation_kd_model or cached_kd))
         or config.local_loss_weight or config.split_learning_rates or monitor != MACRO_F1_MONITOR
         or not config.use_scheduler or config.dataloader_seed is None or config.persistent_workers
     ):
@@ -418,10 +438,11 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
         or dataset not in (None, "clean_dataset")
     ):
         raise ValueError("Dual requires clean_dataset, a detail input, F2 selection and disabled ordinal/DR0/DR1 losses.")
-    if distilling and (config.dr01_loss_weight or not lens or not (optimize_f2 or generation_kd_model)):
+    if distilling and (config.dr01_loss_weight or not lens or not (optimize_f2 or generation_kd_model or cached_kd)):
         raise ValueError("Distillation requires a supported LENS selection protocol and disabled DR0/DR1 loss.")
     min_delta = config.min_delta_f2 if optimize_f2 else config.min_delta_val_loss
-    selection = CheckpointSelection(monitor, min_delta, config.early_stopping_patience, config.warmup_epochs)
+    selection = CheckpointSelection(monitor, min_delta, config.early_stopping_patience,
+                                    paired.first_stale_epoch - 1 if paired else config.warmup_epochs)
     macro = CheckpointSelection(MACRO_F1_MONITOR, min_delta, config.early_stopping_patience, config.warmup_epochs) if dual else None
     if tune_f2 and not 0 <= config.min_specificity <= 1:
         raise ValueError("Minimum specificity must be in [0, 1].")
@@ -430,10 +451,7 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
         raise ValueError(f"LENS physical batch size must be in [1, {max_batch}].")
     pretrained = pretrained and not lens
     dataset = dataset or ("clean_dataset" if lens or config.model_name in TIMM_MODELS else "original")
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    amp_dtype = grade_amp_dtype(device)
-    if (not lens or config.require_bf16) and (device.type != "cuda" or amp_dtype != torch.bfloat16):
-        raise RuntimeError(f"{experiment} requires CUDA with native BF16 support.")
+    device, amp_dtype = grade_training_device(experiment, not lens or config.require_bf16)
     effective_batch = config.effective_batch_size or config.batch_size
     if effective_batch < config.batch_size or effective_batch % config.batch_size:
         raise ValueError("The physical batch size must divide the effective batch size.")
@@ -441,13 +459,26 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
     torch.backends.cudnn.benchmark = device.type == "cuda" and not (dual or specialist or new_generation)
     set_seed(config.random_seed)
     source_split = DATASET_MANIFESTS[dataset]
-    rows, split_hash = read_dataset(dataset, development_only=True) if new_generation else read_dataset(dataset)
+    if paired:
+        rows, split_hash = paired.data()
+    else:
+        rows, split_hash = (read_dataset(dataset, development_only=True) if new_generation or fixed_ablation
+                            else read_dataset(dataset))
     train_rows = rows.loc[rows.split.eq("train")]
     if specialist:
         train_rows = train_rows.loc[train_rows.level.isin((0, 1))]
-    train = create_dataloader(train_rows if specialist else rows, "train", config, use_grade_labels=True)
+    named = {"include_names": True} if paired else {}
+    ablation = ablation_plan(experiment, train_rows, config, split_hash) if fixed_ablation else None
+    train_options = dict(named)
+    if ablation:
+        train_options["balance_classes"] = ablation["sampling"] == "class_balanced"
+        if "pca" in ablation:
+            train_options["heavy_augmentation"] = HeavyFundusAugmentation(ablation["pca"])
+    train = create_dataloader(train_rows if specialist else rows, "train", config, use_grade_labels=True, **train_options)
+    if ablation and len(train) != ablation["physical_batches_per_validation_interval"]:
+        raise ValueError("Training loader length differs from the fixed ablation budget.")
     if not specialist:
-        val = create_dataloader(rows, "val", config, use_grade_labels=True)
+        val = create_dataloader(rows, "val", config, use_grade_labels=True, **named)
 
     model = create_grade_model(pretrained and state is None, config.classifier_dropout, config.model_name, config=config).to(device)
     if specialist:
@@ -457,19 +488,23 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
         val = create_dataloader(rows, "val", config, use_grade_labels=True, frozen_val_logits=frozen_logits)
     if dual or new_generation:
         model.to(memory_format=torch.channels_last)
+    if paired and state is None:
+        paired.initialize(model, split_hash)
     if config.model_name in TIMM_MODELS:
         configure_training_mode(model, config)
     optimizer = create_optimizer(model, config)
     groups = optimizer_settings(optimizer)
     scheduler = torch.optim.lr_scheduler.LambdaLR(
-        optimizer, lambda epoch: warmup_cosine(epoch, config.warmup_epochs, config.num_epochs),
+        optimizer, paired.schedule if paired else lambda epoch: warmup_cosine(epoch, config.warmup_epochs, config.num_epochs),
     ) if lens and config.use_scheduler else None
     criterion = nn.CrossEntropyLoss()
     if specialist:
         counts = train_rows.level.value_counts().reindex((0, 1), fill_value=0)
         criterion = DR01SpecialistLoss(counts.tolist(), config.specialist_pos_weight).to(device)
     distillation = None
-    if distilling:
+    if cached_kd:
+        criterion, teacher_provenance = paired.loss(train_rows, split_hash, device)
+    elif distilling:
         distillation, teacher_provenance = load_distillation_teacher(config, dataset, split_hash, device)
         criterion = distillation
     if dual or (auxiliary and not distilling):
@@ -498,6 +533,11 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
                  "source_split": source_split.relative_to(PROJECT_ROOT).as_posix(), "split_sha256": split_hash,
                  "augmentation_splits": ["train"]},
     }
+    if paired:
+        metadata["paired"] = paired.protocol()
+    if ablation:
+        metadata["augmentation_ablation"] = ablation
+        metadata["early_stopping_monitor"] = None
     if tune_f2:
         metadata["min_specificity"] = config.min_specificity
     if optimize_f2:
@@ -528,7 +568,7 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
     if config.dr01_loss_weight:
         metadata["dr01_class_weights"] = criterion.dr01_class_weights.tolist()
     if not resume or "method" in saved:
-        metadata["method"] = training_method(pretrained=pretrained, teacher=distilling,
+        metadata["method"] = training_method(pretrained=pretrained, teacher=distilling, task_checkpoint=bool(paired),
                                              hierarchy=specialist, frozen_source=specialist)
     if not resume or "resume_training" in saved:
         metadata["resume_training"] = resume_training
@@ -538,6 +578,7 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
         raise ResumeError("The current configuration or data differs from the saved training run.")
     scaler = torch.amp.GradScaler(enabled=device.type == "cuda" and amp_dtype == torch.float16)
     history = []
+    validation = []
     best_grade_ce = math.inf
     best_grade_f2 = -math.inf
     specialist_best = {}
@@ -558,6 +599,10 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
         best_grade_ce, best_grade_f2 = state["best_grade_ce"], state["best_grade_f2"]
         specialist_best = state.get("specialist_best", {})
         history, start_epoch = state["history"], checkpoint["epoch"] + 1
+        if paired:
+            validation = state["validation"]
+            if len(validation) != len(history):
+                raise ResumeError("Incomplete paired validation history")
         for loader, generator_state in zip((train, val), state.get("loader_rng", ())):
             if generator_state is not None:
                 loader.generator.set_state(generator_state)
@@ -568,7 +613,7 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
         write_run_metadata(output_dir, metadata)
     if resume:
         stopped = selection.stale_epochs >= selection.patience and (macro is None or macro.stale_epochs >= macro.patience)
-        if stopped or start_epoch > config.num_epochs:
+        if (stopped and not fixed_ablation) or start_epoch > config.num_epochs:
             print("Training completed.", flush=True)
             return
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -578,13 +623,21 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
             report_epoch_start(epoch, config.num_epochs, trainable)
             if new_generation:
                 train.generator.manual_seed(config.dataloader_seed + epoch - 1)
+            if ablation and train_options["balance_classes"]:
+                train.sampler.set_window(epoch - 1)
             model.train()
             if config.training_mode == "head_only":
                 configure_training_mode(model, config)
+            predictions = []
             train_loss = train_one_epoch(model, train, criterion, optimizer, scaler, device,
-                                         amp_dtype=amp_dtype, accumulation_steps=accumulation_steps)
+                                         amp_dtype=amp_dtype, accumulation_steps=accumulation_steps,
+                                         **({"max_grad_norm": paired.clip} if paired else {}))
             metrics = evaluate_grades(model, val, device, amp_dtype=amp_dtype,
-                                      min_specificity=config.min_specificity if tune_f2 else None)
+                                      min_specificity=config.min_specificity if tune_f2 else None,
+                                      reporting_min_specificity=config.min_specificity,
+                                      **({"predictions": predictions} if paired else {}))
+            if paired:
+                metrics.update(paired.record(epoch, predictions, validation, optimizer, model))
             if isinstance(train_loss, dict):
                 train_scores = {"train_5class_ce": train_loss["train_ce_loss"], **train_loss}
             elif specialist:
@@ -592,6 +645,8 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
             else:
                 train_scores = {"train_loss" if auxiliary else "train_5class_ce": train_loss}
             scores = {**train_scores, **metrics}
+            if ablation:
+                scores["optimizer_steps"] = epoch * ablation["optimizer_steps_per_validation_interval"]
             if specialist:
                 guard = config.specialist_max_metric_drop
                 scores["val_specialist_eligible"] = int(
@@ -609,7 +664,7 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
                     writer.add_scalar(name, value, epoch)
             writer.flush()
             history.append({"epoch": epoch, **scores})
-            print_epoch_scores(scores)
+            report_five_class_metrics(scores)
 
             save_checkpoint, should_stop = selection.update(metrics[monitor], epoch)
             checkpoints = {"best_model.pt": monitor} if save_checkpoint else {}
@@ -621,11 +676,9 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
             if new_generation and metrics[F2_MONITOR] > best_grade_f2:
                 best_grade_f2 = metrics[F2_MONITOR]
                 checkpoints["best_tuned_f2_model.pt"] = F2_MONITOR
-            stale = selection.stale_epochs
             if macro is not None:
                 save_macro, stop_macro = macro.update(metrics[MACRO_F1_MONITOR], epoch)
                 should_stop = should_stop and stop_macro
-                stale = min(stale, macro.stale_epochs)
                 if save_macro:
                     checkpoints["best_macro_f1_model.pt"] = MACRO_F1_MONITOR
             if specialist:
@@ -662,18 +715,20 @@ def run_five_class(output_dir: Path, experiment: str | None = None, dataset: str
                 checkpoint["scheduler_state_dict"] = scheduler.state_dict()
             if new_generation:
                 checkpoint["architecture"] = metadata["architecture"]
-            if generation_kd_model:
+            if generation_kd_model or cached_kd:
                 checkpoint["distillation_teacher"] = metadata["distillation_teacher"]
             commit_epoch(output_dir, checkpoint, history, checkpoints, {
                 "metadata": metadata, "early_stopping": selection.state_dict(),
+                **({"validation": validation} if paired else {}),
                 "macro_early_stopping": macro.state_dict() if macro is not None else None,
                 "best_grade_ce": best_grade_ce, "best_grade_f2": best_grade_f2,
                 "specialist_best": specialist_best, "rng": capture_rng(device),
                 "loader_rng": [loader.generator.get_state() if loader.generator is not None else None
                                for loader in (train, val)],
             }, snapshot=epoch in snapshot_epochs)
-            report_patience(stale, min_delta, config.early_stopping_patience)
-            if should_stop:
+            if paired and paired.pause and epoch == 1:
+                return
+            if should_stop and not fixed_ablation:
                 report_early_stopping(monitor, epoch=epoch, best=selection.best)
                 break
     if specialist and "recommended_model.pt" not in specialist_best:

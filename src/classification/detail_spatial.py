@@ -15,7 +15,7 @@ from src.classification.grade_resume import (
 from src.classification.lens_detail_lesions import masked_loss
 from src.classification.lens_dual import DetailEncoder
 from src.classification.result_paths import new_run_id
-from src.classification.training_progress import TrainingProgress, report_epoch_start, report_epoch_metrics
+from src.classification.training_progress import TrainingProgress, report_epoch_start, report_losses
 from src.eyepacs_paths import CLASSIFICATION_RESULTS
 
 
@@ -171,14 +171,14 @@ def train_probe(arm, encoder, run_id, data, batches, val):
         scores.update(zip(("train_focal", "train_raw_bce", "train_projected_bce"), (total/len(batches)).tolist()))
         history.append(scores)
         scheduler.step()
-        report_epoch_metrics(scores, "Train loss: {train_loss:.4f}", "Val loss: {val_loss:.4f}")
+        report_losses(scores["train_loss"], scores["val_loss"])
         ck = dict(experiment=run.parent.name, epoch=epoch, run_id=run_id, data=data, metrics=scores,
                   model_state_dict=probe.state_dict(), optimizer_state_dict=opt.state_dict(),
                   scheduler_state_dict=scheduler.state_dict())
         selectors = {"final_model.pt": "val_ma_cell_ap"} if epoch == CFG["epochs"] else {}
         commit_epoch(run, ck, history, selectors,
                      dict(metadata=meta, early_stopping=None, stopped=False, rng=capture_rng(DEVICE)))
-    print(arm, history[-1], "seconds", round(perf_counter()-start, 1), flush=True)
+    print(f"{arm} training time {perf_counter()-start:.1f}s", flush=True)
 
 
 def fit(run_id=None):

@@ -48,3 +48,23 @@ class GradeDistillationLoss(nn.Module):
             ordinal = ordinal_bce(logits, labels)
             return total + self.ordinal_weight * ordinal, ce, kd, ordinal
         return total, ce, kd
+
+
+class CachedGradeDistillationLoss(GradeDistillationLoss):
+    """Use log(mean probability) as logits for the shared temperature/KL implementation."""
+
+    def __init__(self, names, labels, q, temperature, kd_weight):
+        super().__init__(nn.Identity(), temperature, kd_weight)
+        self.index = {name: i for i, name in enumerate(names)}
+        self.labels = torch.as_tensor(labels, dtype=torch.long, device="cpu")
+        if (len(self.index) != len(names) or len(labels) != len(names) or q.shape != (len(names), 5)
+                or not torch.isfinite(q).all() or (q < 0).any()
+                or not torch.allclose(q.sum(1), torch.ones_like(q[:, 0]), atol=2e-6, rtol=0)):
+            raise ValueError("Invalid cached targets")
+        self.register_buffer("log_q", q.detach().float().clamp_min(torch.finfo(torch.float32).tiny).log())
+
+    def cached_logits(self, names, labels):
+        indices = [self.index[name] for name in names]
+        if not torch.equal(self.labels[indices], labels):
+            raise ValueError("Training labels differ from cached labels")
+        return self.log_q[indices]

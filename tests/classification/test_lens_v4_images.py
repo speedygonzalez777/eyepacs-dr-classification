@@ -120,6 +120,87 @@ class ImageTrainingTests(unittest.TestCase):
                 self.assertEqual(group["phase"] <= phase,
                                  any(not torch.equal(p, old[id(p)]) for p in group["params"]))
 
+    def test_full_split_release_counts_rates_and_gradients(self):
+        cfg = t.ImageConfig("split", full_split=True, epochs=40)
+        g = LENSGenerationNet(LENS_V2)
+        g.classifier[-1] = nn.Identity()
+        model = LensV4(g, DetailEncoder(), DetailPooling(),
+                       BoundaryHead("split", torch.zeros(448), torch.ones(448)))
+        opt = t.build_optimizer(model, cfg.plan)
+        self.assertEqual(cfg.openings, (1, 6, 11))
+        for epoch, count, peak in [(1, 86917, 3e-4), (6, 8622153, 6e-5), (11, 13711613, 3e-5)]:
+            ramp = t.configure_epoch(opt, cfg, epoch)
+            rates = t.configure_epoch(opt, cfg, epoch + 1)
+            self.assertAlmostEqual(rates["lr_head"], peak)
+            self.assertEqual(ramp["lr_head"], rates["lr_head"] / 2)
+            self.assertEqual(sum(p.numel() for p in model.parameters() if p.requires_grad), count)
+            self.assertEqual(model.local_pool.gate.weight.requires_grad, epoch >= 6)
+            for encoder in (g, model.local_encoder):
+                self.assertEqual(next(encoder.stem.parameters()).requires_grad, epoch == 11)
+                self.assertEqual(next(encoder.stages[-1].parameters()).requires_grad, epoch >= 6)
+            model.train()
+            z = model(torch.randn(2, 3, 64, 64), torch.randn(2, 3, 384, 384),
+                      torch.ones(2, 1, 384, 384, dtype=torch.bool))
+            F.cross_entropy(z, torch.tensor([1, 3])).backward()
+            t.check_gradients(opt)
+            self.assertTrue(all(p.grad is None or torch.isfinite(p.grad).all() for p in model.parameters()))
+        end = t.configure_epoch(opt, cfg, 40)
+        for name, rate in rates.items():
+            self.assertAlmostEqual(end[name], rate * .05)
+
+    def test_full_split_independent_selection_and_patience(self):
+        cfg = t.ImageConfig("split", full_split=True, epochs=40)
+        selection, best = t.new_selection(cfg), {}
+        scores = {t.MACRO_F1_MONITOR: .62, t.F2_MONITOR: .7, t.GRADE_CE_MONITOR: .6,
+                  "val_pair_01_ap": .5, "val_binary_roc_auc": .9}
+        for epoch in range(1, 26):
+            if epoch == 2:
+                scores.update(val_pair_01_ap=.51, val_5class_macro_f1=.61)
+            if epoch == 3:
+                scores["val_binary_roc_auc"] = .91
+            paths, stop = t.select_epoch(cfg, selection, best, scores, epoch)
+            self.assertEqual(stop, epoch == 25)
+            if epoch == 2:
+                self.assertEqual(paths, {"best_dr01_ap_model.pt": "val_pair_01_ap"})
+            if epoch == 3:
+                self.assertEqual(paths, {"best_roc_auc_model.pt": "val_binary_roc_auc"})
+        self.assertEqual(selection.best, .62)
+
+    def test_full_split_resume_both_releases(self):
+        cfg = t.ImageConfig("split", epochs=4, sample=2, workers=0, batch_size=3, accumulation=2, full_split=True)
+        rows, data = dict(train=None, val=None), {"manifest_sha256": "synthetic"}
+
+        def setup(seed):
+            torch.manual_seed(seed)
+            return torch.device("cpu")
+
+        def initialize(cfg, device):
+            return MiniV4(), rows, None, data, t.FULL_SOURCE
+
+        with (TemporaryDirectory() as tmp, patch.object(t, "ROOT", Path(tmp)),
+              patch.object(t, "setup", setup), patch.object(t, "initialize", initialize),
+              patch.object(t, "make_loader", FakeLoader), patch.object(t, "full_roster", return_value=(rows, data)),
+              patch.object(t, "model_from_checkpoint", side_effect=lambda *_: MiniV4()),
+              patch.object(t, "TrainingProgress") as progress, redirect_stdout(StringIO())):
+            reference = t.train(cfg, run_id="reference")
+            self.assertEqual(progress.return_value.__enter__.return_value.update.call_count, 4 * len(batches(3)))
+            part = t.train(cfg, run_id="partial", until=1)
+            (part / "best_dr01_ap_model.pt").unlink()
+            with patch.object(t, "fit_normalization", side_effect=AssertionError("Refit on resume")):
+                t.train(run=part, until=2)
+                self.assertTrue((part / "best_dr01_ap_model.pt").exists())
+                t.train(run=part)
+            a, b = [t.load_run(run)[1] for run in (reference, part)]
+            for field in ("history", "early_stopping", "best", "selectors"):
+                self.assertEqual(a[field], b[field])
+            self.assertTrue(torch.equal(a["rng"].pop("torch"), b["rng"].pop("torch")))
+            self.assertEqual(a["rng"], b["rng"])
+            left, right = a["checkpoint"], b["checkpoint"]
+            torch.testing.assert_close(left["model_state_dict"], right["model_state_dict"], rtol=0, atol=0)
+            opt_a, opt_b = left["optimizer_state_dict"], right["optimizer_state_dict"]
+            self.assertEqual(opt_a["param_groups"], opt_b["param_groups"])
+            torch.testing.assert_close(opt_a["state"], opt_b["state"], rtol=0, atol=0)
+
     def test_uneven_accumulation_and_physical_progress(self):
         a = MiniV4()
         for module in a.head.modules():

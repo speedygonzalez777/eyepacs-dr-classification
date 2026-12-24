@@ -5,18 +5,22 @@ import math
 
 import numpy as np
 import pandas as pd
+from sklearn.metrics import f1_score
 import torch
 
 from src.classification import detail_joint as task
-from src.classification.detail_joint import DEVICE, EXPERIMENTS, GRAD_KEYS, MONITOR, Protocol
+from src.classification.detail_joint import DEVICE, EXPERIMENTS, GRAD_KEYS, MONITOR
+from src.classification.grade_metrics import dr01_metrics
 from src.classification.grade_resume import (
     capture_rng, commit_epoch, initialize_run, load_run, repair_epoch, restore_rng,
     save_checkpoint, write_run_metadata,
 )
 from src.classification.train_detail_lesions import accumulate, localization_scores
+from src.classification.train_detail_dr01 import detail_metrics
 from src.classification.train_detail_repool import objective, scores
 from src.classification.training_progress import (
-    TrainingProgress, report_checkpoint, report_early_stopping, report_epoch_start, report_five_class_metrics,
+    TrainingProgress, report_dr01_metrics, report_early_stopping, report_epoch_start,
+    report_five_class_metrics,
 )
 
 
@@ -25,11 +29,14 @@ EXPORT = "detail_classifier.pt"
 
 
 def experiment(arm, cfg):
+    if isinstance(cfg, task.DR01ScratchProtocol):
+        return task.DR01_EXPERIMENTS[arm]
     return (task.SCRATCH_EXPERIMENTS if isinstance(cfg, task.ScratchProtocol) else EXPERIMENTS)[arm]
 
 
 def run_directory(arm, pair, cfg):
-    return (task.WORK / "smoke" if cfg.smoke else task.ROOT) / experiment(arm, cfg) / pair
+    root = task.DR01_ROOT if isinstance(cfg, task.DR01ScratchProtocol) else task.ROOT
+    return (task.WORK / "smoke" if cfg.smoke else root) / experiment(arm, cfg) / pair
 
 
 def metadata(arm, pair, cfg, digest, initial):
@@ -47,6 +54,8 @@ def metadata(arm, pair, cfg, digest, initial):
                       batch_norm="domain-specific running statistics, shared affine")
         for field in ("source_sha256", "readout_sha256", "ddr_head_sha256"):
             result["data"][field] = None
+    if isinstance(cfg, task.DR01ScratchProtocol):
+        result.update(eye_grades=[0, 1], criterion="unweighted BCE on logit(DR1) - logit(DR0)")
     return result
 
 
@@ -89,8 +98,13 @@ def train_epoch(model, aux, optimizer, eyes, external, cfg, epoch, norm):
             or (external is not None and len(records) != len(external))):
         raise RuntimeError("Training budget mismatch")
     stats = pd.DataFrame(records)
-    result = dict(eye_images=seen, optimizer_steps=len(stats), train_loss=running/seen,
-                  train_5class_ce=float(np.average(stats.ce, weights=stats.images)))
+    loss = float(np.average(stats.ce, weights=stats.images))
+    result = dict(eye_images=seen, optimizer_steps=len(stats), train_loss=running/seen)
+    if isinstance(cfg, task.DR01ScratchProtocol):
+        dr0, dr1 = eyes.dataset.labels.bincount(minlength=2).tolist()
+        result.update(train_weighted_bce=loss, train_unweighted_bce=loss, eye_dr0=dr0, eye_dr1=dr1)
+    else:
+        result["train_5class_ce"] = loss
     result["train_classification_loss"] = result["train_loss"]
     if aux is not None:
         if (stats.ratio.max() > cfg.target+1e-5 or stats.stage_max.max() > cfg.stage_cap+1e-5
@@ -109,6 +123,12 @@ def train_epoch(model, aux, optimizer, eyes, external, cfg, epoch, norm):
     return result
 
 
+def dr01_scores(labels, margins):
+    result = dr01_metrics(labels, margins, "val")
+    result["val_dr1_f1"] = float(f1_score(labels, margins > 0, zero_division=0))
+    return result
+
+
 @torch.inference_mode()
 def validate_eye(model, loader, norm):
     model.eval()
@@ -123,8 +143,16 @@ def validate_eye(model, loader, norm):
     if (order != list(range(len(loader.dataset))) or not torch.equal(y, loader.dataset.labels)
             or not torch.isfinite(z).all()):
         raise ValueError("Invalid validation logits or sequence")
-    result = scores(z, y)
-    result["val_classification_loss"] = float(objective(z, y)[0])
+    if model.dr01:
+        margins = task.dr01_margin(z)
+        predictions = pd.DataFrame(dict(grade=y.numpy(), dr01_logit=margins.numpy(),
+                                        p_dr1=margins.double().sigmoid().numpy()))
+        result = detail_metrics(predictions, pos_weight=1.)
+        result.update(dr01_scores(y.numpy(), margins.numpy()))
+        result["val_classification_loss"] = result["val_unweighted_bce"]
+    else:
+        result = scores(z, y)
+        result["val_classification_loss"] = float(objective(z, y)[0])
     return result, z
 
 
@@ -164,11 +192,11 @@ def restore(state, run, meta, model, aux, opt):
 def load_classifier(path, device="cpu"):
     artifact = torch.load(path, map_location="cpu", weights_only=True)
     name = artifact["experiment"]
-    expected_source = None if name in task.SCRATCH_EXPERIMENTS.values() else task.LOCAL_SHA
-    if (artifact["source_sha256"] != expected_source
-            or name not in {*EXPERIMENTS.values(), *task.SCRATCH_EXPERIMENTS.values()}):
+    scratch = {*task.SCRATCH_EXPERIMENTS.values(), *task.DR01_EXPERIMENTS.values()}
+    expected_source = None if name in scratch else task.LOCAL_SHA
+    if artifact["source_sha256"] != expected_source or name not in {*EXPERIMENTS.values(), *scratch}:
         raise ValueError("Invalid exported classifier")
-    model = task.DetailGrades()
+    model = task.DetailGrades(dr01=name in task.DR01_EXPERIMENTS.values())
     model.load_state_dict(artifact["model_state_dict"], strict=True)
     return model.eval().to(device, memory_format=torch.channels_last), artifact
 
@@ -181,17 +209,18 @@ def export(run, meta, history, frame):
             best["data"] != meta["data"] or best["experiment"] != meta["experiment"]):
         raise ValueError("Selection does not match history")
     z = best["validation_logits"]
-    if z.shape != (len(frame), 5) or not z.isfinite().all():
+    dr01 = meta["experiment"] in task.DR01_EXPERIMENTS.values()
+    if z.shape != (len(frame), 2 if dr01 else 5) or not z.isfinite().all():
         raise ValueError("Invalid prediction shape")
     artifact = dict(run_id=run.name, experiment=meta["experiment"], source_sha256=meta["data"]["source_sha256"],
                     split_sha256=meta["data"]["split_sha256"], epoch=best["epoch"], metrics=expected,
                     model_state_dict=best["model_state_dict"], smoke=meta["training"]["smoke"])
     save_checkpoint(run/EXPORT, artifact)
-    report_checkpoint(EXPORT)
     pred = frame[["image", "patient_id", "level"]].copy()
     pred["grade"] = z.argmax(1).numpy()
-    pred["margin01"] = (z[:, 1]-z[:, 0]).numpy()
-    pred["margin23"] = (z[:, 3]-z[:, 2]).numpy()
+    pred["margin01"] = task.dr01_margin(z).numpy()
+    if not dr01:
+        pred["margin23"] = (z[:, 3]-z[:, 2]).numpy()
     temp = run/"validation_predictions.tmp"
     pred.to_csv(temp, index=False)
     temp.replace(run/"validation_predictions.csv")
@@ -201,8 +230,9 @@ def train(arm, pair, cfg, *, until=None):
     if until is not None and (not cfg.smoke or not 1 <= until < cfg.epochs):
         raise ValueError("Partial runs reserved for smoke tests")
     joint = arm == "multitask"
+    dr01 = isinstance(cfg, task.DR01ScratchProtocol)
     task.setup(cfg.seed)
-    rows, folds, digest = task.inputs(cfg.smoke, verify=joint and not cfg.smoke, with_ddr=joint)
+    rows, folds, digest = task.inputs(cfg.smoke, verify=joint and not cfg.smoke, with_ddr=joint, dr01=dr01)
     model, aux, initial = task.initialize(digest, joint, cfg)
     opt = task.optimizer_for(model, aux, cfg)
     run = run_directory(arm, pair, cfg)
@@ -227,6 +257,12 @@ def train(arm, pair, cfg, *, until=None):
     val = task.eye_loader(rows["val"], cfg, False)
     masks = task.ddr.loader(folds["val"], cfg.ddr_batch, min(1, cfg.workers), cfg.seed) if joint else None
     norm = task.normalization(DEVICE)
+    if dr01:
+        monitors = ((BEST, MONITOR, 1), ("best_dr01_f1_model.pt", "val_dr01_tuned_f1", 1),
+                    ("best_val_bce_model.pt", "val_unweighted_bce", -1))
+    else:
+        monitors = ((BEST, MONITOR, 1), ("best_macro_f1_model.pt", "val_5class_macro_f1", 1),
+                    ("best_val_ce_model.pt", "val_5class_ce", -1))
     for epoch in range(len(history)+1, (until or cfg.epochs)+1):
         rates = task.schedule(opt, epoch, cfg)
         count = sum(p.numel() for group in opt.param_groups for p in group["params"])
@@ -237,10 +273,12 @@ def train(arm, pair, cfg, *, until=None):
         if joint:
             stats.update(validate_ddr(aux, masks))
         stats.update(epoch=epoch, trainable_parameters=count, learning_rate=rates["lr_head"], **rates)
-        report_five_class_metrics(stats)
+        if dr01:
+            report_dr01_metrics(stats["train_unweighted_bce"], stats["val_unweighted_bce"], stats)
+        else:
+            report_five_class_metrics(stats)
         selectors = {}
-        for file, key, sign in ((BEST, MONITOR, 1), ("best_macro_f1_model.pt", "val_5class_macro_f1", 1),
-                                ("best_val_ce_model.pt", "val_5class_ce", -1)):
+        for file, key, sign in monitors:
             if not history or sign*stats[key] > max(sign*s[key] for s in history):
                 selectors[file] = key
         history.append(stats)

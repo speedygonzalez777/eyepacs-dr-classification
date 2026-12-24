@@ -1,0 +1,15 @@
+{
+  "preprocessing": "crop_clahe_resize",
+  "random_seed": 42,
+  "batch_size": 8,
+  "effective_batch_size": 32,
+  "num_epochs": 80,
+  "learning_rate": 0.0002,
+  "weight_decay": 0.02,
+  "classifier_dropout": 0.2,
+  "warmup_epochs": 5,
+  "early_stopping_patience": 14,
+  "min_delta_f2": 0.001,
+  "min_specificity": 0.9,
+  "num_workers": 4
+}

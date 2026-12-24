@@ -211,7 +211,7 @@ def run_detail_dr01(output_dir: Path, config=None, augmentation=None):
         }, output_dir / "initial_model.pt")
     (output_dir / "config.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     history = []
-    print(f"Run directory: {output_dir}\nTrainable parameters: {trainable:,} | DR1 pos_weight: {criterion.pos_weight.item():.4f}")
+    print(f"Run directory: {output_dir}", flush=True)
     with SummaryWriter(log_dir=output_dir / "tensorboard") as writer:
         for epoch in range(1, config.num_epochs + 1):
             stage = "head" if finetune and epoch <= HEAD_EPOCHS else "finetune" if finetune else None
@@ -220,9 +220,7 @@ def run_detail_dr01(output_dir: Path, config=None, augmentation=None):
                 optimizer = local_finetune_optimizer(model, config)
                 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=config.num_epochs - HEAD_EPOCHS)
                 selections["auc"].reset_patience()
-            if stage:
-                print(f"Stage: {stage}", flush=True)
-            report_epoch_start(epoch, config.num_epochs)
+            report_epoch_start(epoch, config.num_epochs, count_parameters(model)[1])
             model.train()
             scores = train_one_epoch(
                 model, train, criterion, optimizer, scaler, device, amp_dtype=torch.bfloat16,
@@ -244,7 +242,7 @@ def run_detail_dr01(output_dir: Path, config=None, augmentation=None):
             writer.flush()
             history.append({"epoch": epoch, **({"stage": stage} if stage else {}), **scores})
             pd.DataFrame(history).to_csv(output_dir / "history.csv", index=False)
-            report_dr01_metrics(scores)
+            report_dr01_metrics(scores["train_weighted_bce"], scores["val_unweighted_bce"], scores)
             for name, (filename, monitor) in DETAIL_CHECKPOINTS.items():
                 improved, _ = selections[name].update(scores[monitor], epoch)
                 filenames = [filename] if improved else []
@@ -270,9 +268,9 @@ def run_detail_dr01(output_dir: Path, config=None, augmentation=None):
                         temporary = output_dir / f"{target}.tmp"
                         torch.save(checkpoint, temporary)
                         temporary.replace(output_dir / target)
-                        report_checkpoint(target, monitor, scores[monitor])
+                        report_checkpoint(output_dir / target, monitor, scores[monitor])
             if stage != "head" and selections["auc"].stale_epochs >= config.early_stopping_patience:
-                report_early_stopping("DR0/DR1 ROC-AUC")
+                report_early_stopping(DR01_AUC_MONITOR, epoch=epoch, best=selections["auc"].best)
                 break
             if scheduler is not None:
                 scheduler.step()

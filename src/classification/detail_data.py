@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from src.classification.dataset import EyePACSDataset
-from src.classification.dual_data import detail_cache, read_detail, specialist_normalize
+from src.classification.dual_data import detail_cache, prepare_detail, read_detail, specialist_normalize
 
 
 @dataclass(frozen=True)
@@ -138,23 +138,29 @@ class DetailEyePACSDataset(EyePACSDataset):
     def __init__(self, *args, augmentation: DetailAugmentation | None, all_grades=False, **kwargs):
         super().__init__(*args, **kwargs)
         grades = range(5) if all_grades else (0, 1)
-        if (set(self.labels_df.split) not in ({"train"}, {"val"})
+        split = set(self.labels_df.split)
+        self.test = all_grades and split == {"test"}
+        if (not (self.test or split in ({"train"}, {"val"}))
                 or not self.labels_df.level.isin(grades).all()
                 or (augmentation is not None and not self.use_augmentations)):
-            raise ValueError("Detail requires a supported train or deterministic validation roster.")
+            raise ValueError("Detail requires a supported grade roster and train-only augmentation.")
         self.directory = detail_cache(self.image_size)
-        if not self.directory.is_dir():
+        if not self.test and not self.directory.is_dir():
             raise FileNotFoundError(f"Prepare the EyePACS detail cache first: {self.directory}")
         self.names = self.labels_df.image.tolist()
         missing = set(self.names) - {path.stem for path in self.directory.glob("*.png")}
-        if missing:
+        if missing and not self.test:
             raise FileNotFoundError(f"{len(missing)} detail images are missing from {self.directory}.")
         self.labels = torch.as_tensor(self.labels_df.level.tolist(), dtype=torch.long if all_grades else torch.float32)
         self.augmentation = augmentation
 
     def __getitem__(self, index):
         name = self.names[index]
-        image, support = read_detail(self.directory / f"{name}.png", self.image_size)
+        cached = self.directory / f"{name}.png"
+        if self.test and not cached.is_file():
+            image, support = prepare_detail(self.images_dir / f"{name}.jpeg", self.image_size)
+        else:
+            image, support = read_detail(cached, self.image_size)
         if self.augmentation is not None:
             image, support = augment_detail(image, support, self.augmentation)
         item = ((torch.from_numpy(image), torch.from_numpy(support).unsqueeze(0)), self.labels[index])

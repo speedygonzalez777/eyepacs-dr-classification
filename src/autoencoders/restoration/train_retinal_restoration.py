@@ -26,6 +26,9 @@ from src.autoencoders.restoration.retinal_restoration_data import (
 )
 from src.autoencoders.restoration.retinal_restoration_evaluation import PRIMARY_SCORE, evaluate_synthetic, selection_mse, summarize_synthetic
 from src.autoencoders.restoration.retinal_restoration_model import ModelSpec, RetinalRestorationAutoencoder, restoration_loss, wdmt_alpha
+from src.classification.training_progress import (
+    TrainingProgress, report_checkpoint, report_early_stopping, report_epoch_start, report_losses,
+)
 
 
 def parse_args():
@@ -165,30 +168,37 @@ def _train(model, optimizer, train_loader, clean, matched, args, device, run, ou
         writer = csv.DictWriter(stream, fieldnames=columns)
         writer.writeheader()
         for epoch in range(args.epochs):
+            report_epoch_start(epoch + 1, args.epochs, sum(p.numel() for p in model.parameters() if p.requires_grad))
             alpha = wdmt_alpha(epoch) if model.wdmt else 0.0
             train_loader.dataset.set_epoch(epoch)
             model.train()
             total, count = 0.0, 0
-            for batch in train_loader:
-                size = len(batch["original"])
-                total += _update(model, optimizer, batch, device, args, alpha) * size
-                count += size
+            with TrainingProgress(len(train_loader)) as progress:
+                for batch in train_loader:
+                    size = len(batch["original"])
+                    total += _update(model, optimizer, batch, device, args, alpha) * size
+                    count += size
+                    progress.update(total / count)
             row = {"epoch": epoch + 1, "alpha": alpha, "train_loss": total / count}
+            improved = False
             if not alpha:
                 row.update(_selection(model, clean, matched, device, args.amp))
                 value = row["selection_mse"]
                 if not math.isfinite(value):
                     raise FloatingPointError("Non-finite healthy and synthetic selection loss")
-                if value < best:
+                improved = value < best
+                if improved:
                     best, best_epoch, stale = value, epoch + 1, 0
                     _save_checkpoint(model, run, output, best_epoch, best)
                 else:
                     stale += 1
             writer.writerow(row)
             stream.flush()
-            print(f"Epoch {epoch + 1}: alpha={alpha:.2f} train={row['train_loss']:.6f} "
-                  f"selection={row.get('selection_mse', 'pending')}", flush=True)
+            report_losses(row["train_loss"], row.get("selection_mse"))
+            if improved:
+                report_checkpoint(output / "best_model.pt", "selection_mse", best)
             if stale >= args.patience:
+                report_early_stopping("selection_mse", epoch=epoch + 1, best=best)
                 break
     return {"completed_epochs": epoch + 1, "best_epoch": best_epoch, "selection_mse": best}
 

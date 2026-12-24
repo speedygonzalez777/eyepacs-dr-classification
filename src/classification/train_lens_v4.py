@@ -20,7 +20,7 @@ from src.classification.lens_v4_data import ROOT, PICO_SHA, load_head, read_vect
 from src.classification.result_paths import new_run_id
 from src.classification.train_convnext_tiny_5class import evaluate_grades
 from src.classification.training_progress import (
-    TrainingProgress, report_early_stopping, report_epoch_start, report_five_class_metrics, report_patience,
+    TrainingProgress, report_early_stopping, report_epoch_start, report_five_class_metrics,
 )
 from src.eyepacs_paths import CLASSIFICATION_RESULTS
 
@@ -150,7 +150,6 @@ def train(variant=None, *, run=None, epochs=12, seed=42, batch_size=256, sample=
         commit_epoch(run, checkpoint, history, selectors,
                      dict(metadata=metadata, early_stopping=selection.state_dict(), best=best,
                           stopped=stop, rng=capture_rng(device)))
-        report_patience(selection.stale_epochs, selection.min_delta, selection.patience)
         if stop:
             report_early_stopping(MACRO_F1_MONITOR, epoch=epoch, best=selection.best)
             break

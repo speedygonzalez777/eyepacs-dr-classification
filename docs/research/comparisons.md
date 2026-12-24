@@ -42,6 +42,10 @@ The same CSV labels historical results with unknown test membership as `historic
 
 ## clean_dataset validation – LensNet
 
+The [ensemble comparison](../classification/eyepacs_ensemble.md) reports pooled out-of-fold predictions on these patients. Macro F1 reached 0.62957 for regularized logistic regression on Frozen and ConvNeXt-Tiny, 0.62897 for an eight-unit MLP on Global, Detail and ConvNeXt, 0.62466 for weighted Global/Detail/Frozen, and 0.62051 for their equal average. The procedure selecting among all 44 candidates inside each outer fitting split scored 0.62634. Checkpoints were chosen on reused validation. Operating thresholds were fitted outside the scored fold. [All endpoints](../../runs/lens-ensemble/20261215T141736Z-33e58a27/metrics.csv) · [Paired uncertainty](../../runs/lens-ensemble/20261215T141736Z-33e58a27/paired_deltas.csv)
+
+The [December 15 checkpoint comparison](../classification/lensnet_v4_prediction_fusion.md) used all 4,626 validation eyes. Selected macro F1 was 0.60549 for Global 72, 0.58359 for Detail 40, 0.61528 for the best Frozen Split (seed 43, epoch 5) and 0.61046 for Full (seed 42, epoch 10). Equal averaging yielded 0.60460 and grouped five-fold weight selection yielded 0.60565 pooled OOF. These selected checkpoints differ from the matched fixed-epoch comparison below. [Per-class, pairwise and binary results](../../runs/lens-v4/prediction-fusion/20261215T121920Z-a3453eb9/tables.md)
+
 4,626 images, with macro F1 computed from argmax. Selection criteria identify the checkpoints. KD 60 and CE 60 are matched at epoch 60. GMAC at 512 px covers the counted operations, including branch weighting for V3-A. [Generations audits](../classification/lensnet_generations/README.md) · [Compute and KD audit](../classification/lensnet_v3a.md)
 
 | Model | Input | Parameters | GMAC | Epoch and criterion | Macro F1 |

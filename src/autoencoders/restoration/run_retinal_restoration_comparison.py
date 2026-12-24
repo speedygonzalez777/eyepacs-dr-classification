@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-
+from src.classification.training_progress import TrainingProgress, report_epoch_start, report_losses
 from src.autoencoders.restoration.train_retinal_restoration import _train_loss
 from src.autoencoders.inpainting.inpainting_experiment import PROJECT_ROOT
 from src.research_io import sha256_file, write_json
@@ -140,7 +140,6 @@ def _evaluate_epoch(model, validation, pairs, boxes, device, target, root, label
         write_json(staging / "runtime.json", {"seconds": perf_counter() - started,
                    "allocated_gib": torch.cuda.max_memory_allocated(device) / GIB,
                    "reserved_gib": torch.cuda.max_memory_reserved(device) / GIB})
-    print(f"{label} epoch {epoch:02d} validation complete, six profiles × {VALIDATION_EYES} DR0 eyes.", flush=True)
 
 
 def _train_epoch(model, optimizer, train, plan, device, label, epoch):
@@ -151,15 +150,17 @@ def _train_epoch(model, optimizer, train, plan, device, label, epoch):
     total = torch.zeros((), device=device)
     started = perf_counter()
     steps = 0
-    for offset in range(0, len(plan.order), BATCH_SIZE):
-        batch = gpu_batch(batch_arrays(train, plan.edits, plan.order[offset:offset + BATCH_SIZE]), device)
-        total += _update(model, optimizer, batch, device)
-        steps += 1
-        if steps % 125 == 0:
-            value = total.item() / steps
-            if not math.isfinite(value):
-                raise FloatingPointError(f"Non-finite loss in {label}, epoch {epoch}, step {steps}")
-            print(f"{label} epoch {epoch:02d}/{EPOCHS} step {steps:03d}/{TRAIN_EYES//BATCH_SIZE} loss {value:.5f}", flush=True)
+    with TrainingProgress(len(range(0, len(plan.order), BATCH_SIZE))) as progress:
+        for offset in range(0, len(plan.order), BATCH_SIZE):
+            batch = gpu_batch(batch_arrays(train, plan.edits, plan.order[offset:offset + BATCH_SIZE]), device)
+            total += _update(model, optimizer, batch, device)
+            steps += 1
+            value = None
+            if steps % 125 == 0:
+                value = total.item() / steps
+                if not math.isfinite(value):
+                    raise FloatingPointError(f"Non-finite loss in {label}, epoch {epoch}, step {steps}")
+            progress.update(value)
     torch.cuda.synchronize(device)
     cumulative_steps = {int(state["step"].item()) for state in optimizer.state.values()}
     if steps != TRAIN_EYES // BATCH_SIZE or cumulative_steps != {steps * epoch}:
@@ -200,7 +201,9 @@ def _run_model(label, root, train, validation, plans, pairs, boxes, signature, d
     if start in MILESTONES:
         _evaluate_epoch(model, validation, pairs, boxes, device, target, root, label, start)
     for epoch in range(start + 1, EPOCHS + 1):
+        report_epoch_start(epoch, EPOCHS, params)
         train_metrics = _train_epoch(model, optimizer, train, plans[epoch - 1], device, label, epoch)
+        report_losses(train_metrics["loss"])
         _checkpoint(checkpoints, label, epoch, model, optimizer, signature, train_metrics, initial)
         if epoch in MILESTONES:
             _evaluate_epoch(model, validation, pairs, boxes, device, target, root, label, epoch)

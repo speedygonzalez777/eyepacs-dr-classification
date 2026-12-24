@@ -121,6 +121,15 @@ def preprocess_crop_clahe_resize(path: str | Path, size: int = 512) -> np.ndarra
     return image
 
 
+def preprocess_crop_clahe_resize_with_support(
+    path: str | Path, size: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    cropped = crop_black_border(load_rgb_image(path))
+    # CLAHE and brightness augmentation can lift zero-valued pixels.
+    support = resize_image(cropped.any(axis=-1).astype(np.float32), size) > 0
+    return resize_image(clahe_correction(cropped), size), support
+
+
 def preprocess_crop_greenben_resize(path: str | Path, size: int = 512) -> np.ndarray:
     image = load_rgb_image(path)
     image = crop_black_border(image)

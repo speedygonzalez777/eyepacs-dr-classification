@@ -114,6 +114,9 @@ class DualOutputs(NamedTuple):
 
 def encode_detail(encoder, pool, image, support):
     batch, channels, height, width = image.shape
+    if torch.onnx.is_in_onnx_export():
+        # The static ONNX input fixes the spatial patch grid used by Python slicing.
+        height, width = int(height), int(width)
     boxes = patch_boxes(height, width)
     pad = (0, max(0, 288 - width), 0, max(0, 288 - height))
     if any(pad):

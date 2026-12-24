@@ -12,8 +12,10 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
-from tqdm import tqdm
 
+from src.classification.training_progress import (
+    TrainingProgress, report_checkpoint, report_early_stopping, report_epoch_start, report_losses,
+)
 from src.eyepacs_paths import ARCHIVED_DATASET
 from src.eyepacs_paths import PROJECT_ROOT
 from src.anomaly.anomaly_detection import (
@@ -321,8 +323,8 @@ def train_one_epoch(
     total_loss = 0.0
     total_samples = 0
 
-    progress = tqdm(data_loader, desc="Healthy training", leave=False)
-    for batch in progress:
+    progress = TrainingProgress(len(data_loader))
+    for batch in progress.track(data_loader):
         targets = batch["image"].to(device, non_blocking=True)
         inputs = targets
         if noise_std > 0:
@@ -344,7 +346,7 @@ def train_one_epoch(
         batch_size = targets.shape[0]
         total_loss += loss.item() * batch_size
         total_samples += batch_size
-        progress.set_postfix(loss=f"{total_loss / total_samples:.5f}")
+        progress.update(total_loss / total_samples)
 
     return total_loss / total_samples
 
@@ -613,7 +615,7 @@ def main() -> None:
 
     try:
         for epoch in range(start_epoch, epochs + 1):
-            print(f"\nEpoch {epoch}/{epochs}")
+            report_epoch_start(epoch, epochs, sum(p.numel() for p in model.parameters() if p.requires_grad))
             train_loss = train_one_epoch(
                 model=model,
                 data_loader=train_loader,
@@ -649,12 +651,6 @@ def main() -> None:
                 val_dr_loss = validation_summary["dr_positive_masked_l1"]
                 val_roc_auc = validation_summary["roc_auc"]
                 val_pr_auc = validation_summary["pr_auc"]
-                print(
-                    f"Train masked L1: {train_loss:.6f} | "
-                    f"healthy val: {val_healthy_loss:.6f} | "
-                    f"DR-positive val: {val_dr_loss:.6f} | "
-                    f"ROC-AUC: {val_roc_auc:.4f} | AP: {val_pr_auc:.4f}"
-                )
             else:
                 val_healthy_loss = evaluate_healthy_loss(
                     model=model,
@@ -663,12 +659,8 @@ def main() -> None:
                     use_amp=use_amp,
                     mask_threshold=args.mask_threshold,
                 )
-                print(
-                    f"Train masked L1: {train_loss:.6f} | "
-                    f"healthy val masked L1: {val_healthy_loss:.6f} | "
-                    "ranking metrics: skipped this epoch"
-                )
 
+            report_losses(train_loss, val_healthy_loss)
             writer.add_scalar("loss/train_healthy", train_loss, epoch)
             writer.add_scalar("loss/validation_healthy", val_healthy_loss, epoch)
             if metrics_computed:
@@ -702,13 +694,9 @@ def main() -> None:
                 )
                 if epoch_validation_scores is not None:
                     best_validation_scores = epoch_validation_scores.copy()
-                print(f"Saved best checkpoint: {best_model_path}")
+                report_checkpoint(best_model_path, "val_healthy_masked_l1", best_val_loss)
             else:
                 epochs_without_improvement += 1
-                print(
-                    "No healthy-validation improvement for "
-                    f"{epochs_without_improvement}/{args.patience} epochs"
-                )
 
             history.append(
                 {
@@ -736,10 +724,9 @@ def main() -> None:
                 train_loader_generator=train_loader.generator,
             )
             atomic_torch_save(last_checkpoint, last_checkpoint_path)
-            print(f"Saved resumable state: {last_checkpoint_path}")
 
             if epochs_without_improvement >= args.patience:
-                print("Early stopping triggered.")
+                report_early_stopping("val_healthy_masked_l1", epoch=epoch, best=best_val_loss)
                 break
 
         if not best_model_path.is_file():

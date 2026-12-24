@@ -60,6 +60,30 @@ class JointDetailTests(unittest.TestCase):
             torch.testing.assert_close(torch.autograd.grad(total, logits)[0],
                                        torch.autograd.grad(reference, logits)[0])
 
+    def test_dr01_accumulation_uses_only_the_first_two_logits(self):
+        labels = torch.tensor([0, 0, 1, 0, 1])
+        logits = torch.randn(len(labels), 5, requires_grad=True)
+        reference = F.cross_entropy(logits[:, :2], labels)
+        loss = sum(task.conditional_loss(z[:, :2], y, (len(labels),))[0]
+                   for z, y in zip(logits.split(2), labels.split(2), strict=True))
+        torch.testing.assert_close(loss, reference)
+        gradient = torch.autograd.grad(loss, logits)[0]
+        torch.testing.assert_close(gradient, torch.autograd.grad(reference, logits)[0])
+        self.assertEqual(torch.count_nonzero(gradient[:, 2:]).item(), 0)
+
+    def test_dr01_matched_epochs_require_equal_exposure_to_each_grade(self):
+        history = pd.DataFrame([dict(epoch=1, val_dr01_pr_auc=.5, val_dr1_f1=.3,
+                                     val_dr1_recall_at_specificity_90=.25, val_dr1_recall_at_specificity_95=.2,
+                                     optimizer_steps=2, eye_images=50, eye_dr0=45, eye_dr1=5)])
+        histories = dict(classification=history, multitask=history.copy())
+        report = matched_epochs(histories, dr01=True)
+        self.assertEqual(report.dr1_images.tolist(), [5])
+        self.assertEqual(report.dr0_images.tolist(), [45])
+        self.assertNotIn("classification_ap23", report)
+        histories["multitask"].loc[0, ["eye_dr0", "eye_dr1"]] = [46, 4]
+        with self.assertRaises(AssertionError):
+            matched_epochs(histories, dr01=True)
+
     def test_shared_gradient_caps_and_conflict(self):
         for c, d in (([2., 3.], [-10., -15.]), ([1., 10.], [100., 1.]), ([1., 3.], [0., 0.]),
                      ([0., 0.], [7., 4.])):

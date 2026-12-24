@@ -138,8 +138,8 @@ def publish_epoch(directory, checkpoint, selectors, *, repair=False):
                 continue
             del published
         save_checkpoint(destination, {**checkpoint, "checkpoint_monitor": monitor, f"best_{monitor}": score})
-        if not repair:
-            report_checkpoint(filename, monitor, score, best_path=destination)
+        if not repair and filename != "final_model.pt":
+            report_checkpoint(destination, monitor, score)
 
 
 def publish_snapshot(directory, checkpoint, *, repair=False):
@@ -154,8 +154,6 @@ def publish_snapshot(directory, checkpoint, *, repair=False):
         return
     training_state = {"optimizer_state_dict", "scheduler_state_dict", "scaler_state_dict"}
     save_checkpoint(destination, {key: value for key, value in checkpoint.items() if key not in training_state})
-    if not repair:
-        report_checkpoint(destination.name)
 
 
 def commit_epoch(directory, checkpoint, history, selectors, state, *, snapshot=False):

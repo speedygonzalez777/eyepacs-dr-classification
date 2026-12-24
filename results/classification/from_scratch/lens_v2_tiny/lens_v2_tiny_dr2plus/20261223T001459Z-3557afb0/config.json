@@ -1,0 +1,92 @@
+{
+  "experiment": "lens_v2_tiny_dr2plus",
+  "run_id": "20261223T001459Z-3557afb0",
+  "model_name": "lens_v2_tiny",
+  "target": "dr0_dr1_vs_dr2_dr4",
+  "training": {
+    "model_name": "lens_v2_tiny",
+    "training_mode": "from_scratch",
+    "preprocessing": "crop_clahe_resize",
+    "image_size": 512,
+    "batch_size": 16,
+    "num_epochs": 120,
+    "learning_rate": 0.0003,
+    "classifier_learning_rate": 0.0001,
+    "backbone_last_stage_learning_rate": 1e-05,
+    "weight_decay": 0.0001,
+    "classifier_dropout": 0.2,
+    "early_stopping_patience": 12,
+    "min_delta_roc_auc": 0.001,
+    "random_seed": 42,
+    "num_workers": 3,
+    "pin_memory": true,
+    "preprocessed": true,
+    "prefetch_factor": 1,
+    "persistent_workers": false,
+    "dataloader_seed": 42,
+    "use_scheduler": true,
+    "min_delta_val_loss": 0.001,
+    "split_learning_rates": false,
+    "effective_batch_size": 32,
+    "warmup_epochs": 10,
+    "lens_kernel_sizes": [
+      3,
+      7
+    ],
+    "lens_expansion_ratio": 3,
+    "lens_nested_fusion": true,
+    "lens_spatial_attention": true,
+    "lens_drop_path": 0.05,
+    "ordinal_loss_weight": 0.0,
+    "dr01_loss_weight": 0.0,
+    "checkpoint_monitor": "val_binary_tuned_f2",
+    "min_delta_f2": 0.001,
+    "min_specificity": 0.9,
+    "require_bf16": true,
+    "kd_teacher_run": null,
+    "kd_temperature": 3.0,
+    "kd_weight": 0.5,
+    "lens_detail_size": null,
+    "local_loss_weight": 0.0,
+    "specialist_pos_weight": null,
+    "specialist_max_metric_drop": 0.01
+  },
+  "method": {
+    "category": "from_scratch",
+    "initialization": "random",
+    "techniques": [
+      "random"
+    ]
+  },
+  "pretrained_weights": null,
+  "classes": {
+    "0": [
+      0,
+      1
+    ],
+    "1": [
+      2,
+      3,
+      4
+    ]
+  },
+  "loss": "BCEWithLogitsLoss",
+  "optimizer": "AdamW",
+  "scheduler": "warmup_cosine",
+  "amp_dtype": "bfloat16",
+  "checkpoint_monitor": "val_binary_tuned_f2",
+  "early_stopping_monitor": "val_binary_tuned_f2",
+  "binary_threshold": 0.5,
+  "min_specificity": 0.9,
+  "data": {
+    "dataset": "clean_dataset",
+    "source_split": "manifests/clean_dataset/manifest.csv",
+    "split_sha256": "eb1cff9611774ce6e66e8343d545b34fc2c17f93656bb10dad28b39aafb2e1ad",
+    "cache": "F:\\ZPB\\dataset\\preprocessed\\crop_clahe_resize_512",
+    "sampling": "uniform_shuffle",
+    "augmentation": "standard",
+    "augmentation_splits": [
+      "train"
+    ]
+  }
+}

@@ -7,15 +7,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-from sklearn.metrics import (
-    average_precision_score,
-    balanced_accuracy_score,
-    confusion_matrix,
-    f1_score,
-    precision_score,
-    recall_score,
-    roc_auc_score,
-)
 from torch import nn
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
@@ -39,48 +30,14 @@ from src.classification.probe_embeddings import (
     load_embedding_cache,
     smoke_test,
 )
-from src.classification.training import print_metrics, set_seed
+from src.classification.training import (
+    binary_validation_metrics, calculate_binary_metrics, count_parameters, print_metrics, set_seed,
+)
+from src.classification.training_config import TrainingConfig
 from src.classification.result_paths import result_run_directory, training_method
 from src.classification.training_progress import (
-    TrainingProgress, report_checkpoint, report_dr01_metrics, report_early_stopping, report_epoch_start,
+    TrainingProgress, report_checkpoint, report_binary_metrics, report_early_stopping, report_epoch_start,
 )
-
-
-def calculate_binary_metrics(
-    labels: np.ndarray,
-    probabilities: np.ndarray,
-    threshold: float = 0.5,
-) -> dict[str, float]:
-    predictions = (probabilities >= threshold).astype(int)
-
-    if len(np.unique(labels)) < 2:
-        roc_auc = float("nan")
-        pr_auc = float("nan")
-    else:
-        roc_auc = roc_auc_score(labels, probabilities)
-        pr_auc = average_precision_score(labels, probabilities)
-
-    tn, fp, fn, tp = confusion_matrix(
-        labels,
-        predictions,
-        labels=[0, 1],
-    ).ravel()
-
-    specificity = tn / (tn + fp) if (tn + fp) > 0 else 0.0
-    return {
-        "roc_auc": roc_auc,
-        "pr_auc": pr_auc,
-        "balanced_accuracy": balanced_accuracy_score(labels, predictions),
-        "precision": precision_score(labels, predictions, zero_division=0),
-        "recall": recall_score(labels, predictions, zero_division=0),
-        "specificity": specificity,
-        "f1": f1_score(labels, predictions, zero_division=0),
-        "tn": int(tn),
-        "fp": int(fp),
-        "fn": int(fn),
-        "tp": int(tp),
-    }
-
 
 def train_one_epoch(
     classifier: nn.Linear,
@@ -117,6 +74,7 @@ def evaluate(
     data_loader: DataLoader,
     criterion: nn.Module,
     device: torch.device,
+    *, min_specificity: float | None = None,
 ) -> tuple[float, dict[str, float]]:
     classifier.eval()
     total_loss = 0.0
@@ -141,7 +99,10 @@ def evaluate(
 
     labels_np = np.concatenate(labels_all)
     probabilities_np = np.concatenate(probabilities_all)
-    metrics = calculate_binary_metrics(labels_np, probabilities_np)
+    if min_specificity is None:
+        metrics = calculate_binary_metrics(labels_np, probabilities_np)
+    else:
+        metrics = binary_validation_metrics(labels_np, probabilities_np, min_specificity)
     return total_loss / total_samples, metrics
 
 
@@ -192,7 +153,7 @@ def train_classifier(
 
     try:
         for epoch in range(1, NUM_EPOCHS + 1):
-            report_epoch_start(epoch, NUM_EPOCHS)
+            report_epoch_start(epoch, NUM_EPOCHS, count_parameters(classifier)[1])
             train_loss = train_one_epoch(
                 classifier,
                 train_loader,
@@ -205,11 +166,10 @@ def train_classifier(
                 val_loader,
                 criterion,
                 device,
+                min_specificity=TrainingConfig.min_specificity,
             )
 
-            report_dr01_metrics({"train_weighted_bce": train_loss, "train_unweighted_bce": train_loss,
-                                 "val_unweighted_bce": val_loss, "val_dr01_roc_auc": val_metrics["roc_auc"],
-                                 "val_dr01_pr_auc": val_metrics["pr_auc"]})
+            report_binary_metrics(train_loss, val_loss, val_metrics)
             log_tensorboard(writer, epoch, train_loss, val_loss, val_metrics)
 
             history.append(
@@ -240,12 +200,12 @@ def train_classifier(
                         "preprocessing": PREPROCESSING,
                     },
                 )
-                report_checkpoint(best_model_path.name, "val_roc_auc", val_roc_auc)
+                report_checkpoint(best_model_path, "val_roc_auc", val_roc_auc)
             else:
                 epochs_without_improvement += 1
 
             if epochs_without_improvement >= EARLY_STOPPING_PATIENCE:
-                report_early_stopping("validation ROC-AUC")
+                report_early_stopping("val_roc_auc", epoch=epoch, best=best_val_roc_auc)
                 break
     finally:
         writer.close()

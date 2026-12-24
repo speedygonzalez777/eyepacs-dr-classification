@@ -1,0 +1,17 @@
+[
+  {
+    "name": "lens-v1-tiny",
+    "record_id": "lens_tiny_5class_kd_ordinal_f2/20261206T212119Z-b1ae2675",
+    "sha256": "c9b31dffd9aff7d66e39ce055b63613b61cae7ed6e760872c22fa2afac9a82f9"
+  },
+  {
+    "name": "convnext-v2-pico",
+    "record_id": "convnextv2_pico_5class/20261204T123633Z-7e00b500",
+    "sha256": "7fa6a55eaf71bb262dc5f4a4fefaff3bdcd83848df9bbbb8c24645ffb0af183f"
+  },
+  {
+    "name": "lens-detail",
+    "record_id": "lens_detail_5class_multitask_1024_scratch/20261213T171708Z-3e88747e",
+    "sha256": "79935fb601c2efddbd10719d96a74986ae6daa8c76abf3704c3d810e302e7f4a"
+  }
+]

@@ -13,7 +13,7 @@ from src.classification.detail_multitask_data import PROBES
 from src.classification.eval_detail_spatial import KEYS, metric, resample
 from src.classification.grade_metrics import dr01_metrics
 from src.classification.train_detail_joint import (
-    BEST, EXPORT, load_classifier, metadata, run_directory, stopping_epoch, validate_eye,
+    BEST, EXPORT, dr01_scores, load_classifier, metadata, run_directory, stopping_epoch, validate_eye,
 )
 
 
@@ -51,8 +51,10 @@ def references(frame, digest):
 
 def check(cfg):
     task.setup(cfg.seed)
-    rows, folds, digest = task.inputs(cfg.smoke)
-    references(rows["val"], digest)
+    dr01 = isinstance(cfg, task.DR01ScratchProtocol)
+    rows, folds, digest = task.inputs(cfg.smoke, dr01=dr01)
+    if not dr01:
+        references(rows["val"], digest)
     for frame in rows.values():
         for name in frame.image:
             path = task.detail_cache(1024) / f"{name}.png"
@@ -66,6 +68,7 @@ def check(cfg):
         raise RuntimeError("Initial classifiers differ")
     print("Identical initialization", initial[0], "EyePACS train/val", [len(p) for p in rows.values()],
           "DDR train/val", [len(p) for p in folds.values()], flush=True)
+    return rows["val"], digest
 
 
 def from_logits(logits):
@@ -89,13 +92,21 @@ def prediction(arm, pair, cfg, frame, digest):
             or any(not torch.equal(p, ck["model_state_dict"][name]) for name, p in model.state_dict().items())):
         raise ValueError("Incomplete run or inconsistent classifier export")
     logits = ck["validation_logits"]
+    if logits.shape != (len(frame), 2 if model.dr01 else 5) or not logits.isfinite().all():
+        raise ValueError(f"Invalid validation logits in {run}")
     if cfg.smoke:
         # Validate a classification-only reload with no auxiliary module in the graph.
         model.to(task.DEVICE, memory_format=torch.channels_last)
         _, fresh = validate_eye(model, task.eye_loader(frame, cfg, False), task.normalization(task.DEVICE))
         torch.testing.assert_close(fresh, logits, rtol=0, atol=0)
-    pred = from_logits(logits)
-    if abs(metric(frame.level.to_numpy(), pred)[AP] - ck["metrics"][AP]) > 1e-10:
+    labels = frame.level.to_numpy()
+    if model.dr01:
+        pred = task.dr01_margin(logits).numpy()
+        observed_ap = dr01_scores(labels, pred)[AP]
+    else:
+        pred = from_logits(logits)
+        observed_ap = metric(labels, pred)[AP]
+    if abs(observed_ap - ck["metrics"][AP]) > 1e-10:
         raise ValueError("Stored AP does not agree with the logits")
     info = dict(epoch=selected, readout_sha256=meta["initial_sha256"], export_sha256=task.sha256_file(run/EXPORT),
                 steps=int(history.optimizer_steps.sum()), images=int(history.eye_images.sum()))
@@ -151,13 +162,17 @@ def comparison(frame, predictions, binary, draws):
     return dict(results=results, contrasts=contrasts, draws=draws, patients=int(n))
 
 
-def matched_epochs(histories):
+def matched_epochs(histories, *, dr01=False):
     columns = {
-        "ap01": AP, "f1_dr1": "val_grade_1_f1",
+        "ap01": AP, "f1_dr1": "val_dr1_f1" if dr01 else "val_grade_1_f1",
         "recall_dr1_spec90": "val_dr1_recall_at_specificity_90",
         "recall_dr1_spec95": "val_dr1_recall_at_specificity_95",
-        "ap23": "val_pair_23_ap", "macro_f1": "val_5class_macro_f1",
     }
+    exposures = {"steps": "optimizer_steps", "images": "eye_images"}
+    if dr01:
+        exposures.update(dr0_images="eye_dr0", dr1_images="eye_dr1")
+    else:
+        columns.update(ap23="val_pair_23_ap", macro_f1="val_5class_macro_f1")
     count = min(map(len, histories.values()))
     report = pd.DataFrame({"epoch": range(1, count+1)})
     for arm, history in histories.items():
@@ -165,8 +180,7 @@ def matched_epochs(histories):
             raise ValueError(f"Invalid epoch history: {arm}")
         for name, key in columns.items():
             report[f"{arm}_{name}"] = history[key].iloc[:count].to_numpy()
-    for field in ("steps", "images"):
-        column = "optimizer_steps" if field == "steps" else "eye_images"
+    for field, column in exposures.items():
         budget = [history[column].iloc[:count].cumsum().to_numpy() for history in histories.values()]
         np.testing.assert_array_equal(*budget)
         report[field] = budget[0]

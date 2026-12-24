@@ -3,10 +3,12 @@ param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')]
     [string] $QueueName = 'paired-seed42',
     [switch] $Scratch,
+    [switch] $DR01,
     [switch] $Smoke,
     [switch] $CheckOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($DR01 -and -not $Scratch) { throw '-DR01 requires -Scratch.' }
 Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 $queueLock = $null
 try {
@@ -14,7 +16,8 @@ try {
     $entry = (Resolve-Path -LiteralPath '.\scripts\train_detail_joint.py').Path
     $base = '.\runs\lens_detail_joint'
     $queues = if ($Smoke) { 'smoke_queues' } else { 'queues' }
-    if ($Scratch) { $queues = "$($queues)_scratch" }
+    $suffix = if ($DR01) { '_scratch_dr01' } elseif ($Scratch) { '_scratch' } else { '' }
+    $queues += $suffix
     $queue = Join-Path (Join-Path $base $queues) $QueueName
     $pair = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
     if (-not $CheckOnly) {
@@ -34,9 +37,13 @@ try {
     $options = @('--pair', $pair)
     if ($Smoke) { $options += '--smoke' }
     if ($Scratch) { $options += '--scratch' }
-    $results = if ($Smoke) { Join-Path $base 'smoke' } else { '.\results\classification\fine_tuning\lens_detail' }
+    if ($DR01) { $options += '--dr01' }
+    $results = if ($Smoke) { Join-Path $base 'smoke' }
+        elseif ($DR01) { '.\results\classification\from_scratch\lens_detail' }
+        else { '.\results\classification\fine_tuning\lens_detail' }
+    $grades = if ($DR01) { 'dr01' } else { '5class' }
     $summary = if ($Smoke) { 'smoke_comparison' } else { 'comparison' }
-    if ($Scratch) { $summary = "$($summary)_scratch" }
+    $summary += $suffix
     foreach ($stage in @('check', 'classification', 'multitask', 'compare')) {
         & $python $entry $stage @options
         if ($LASTEXITCODE -ne 0) {
@@ -49,7 +56,7 @@ try {
             $files = @('comparison.json', 'metrics.csv')
             if ($Scratch) { $files += 'matched_epochs.csv' }
         } else {
-            $experiment = "lens_detail_5class_$($stage)_1024"
+            $experiment = "lens_detail_$($grades)_$($stage)_1024"
             if ($Scratch) { $experiment = "$($experiment)_scratch" }
             $folder = Join-Path (Join-Path $results $experiment) $pair
             $files = @('history.csv', 'last_checkpoint.pt', 'best_dr01_ap_model.pt',

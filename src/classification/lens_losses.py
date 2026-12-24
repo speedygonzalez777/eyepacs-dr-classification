@@ -6,6 +6,27 @@ from torch import nn
 from torch.nn import functional as F
 
 
+class GroupedDR2PlusLoss(nn.Module):
+    """Supervise DR2+ through the original five logits, with optional grade CE."""
+
+    component_names = ("train_binary_bce", "train_5class_ce")
+
+    def __init__(self, grade_ce_weight: float):
+        super().__init__()
+        if not math.isfinite(grade_ce_weight) or grade_ce_weight < 0:
+            raise ValueError("The grade CE weight must be finite and nonnegative.")
+        self.grade_ce_weight = grade_ce_weight
+
+    def forward(self, logits: torch.Tensor, grades: torch.Tensor):
+        logits = logits.float()
+        margin = logits[:, 2:].logsumexp(dim=1) - logits[:, :2].logsumexp(dim=1)
+        bce = F.binary_cross_entropy_with_logits(margin, grades.ge(2).float())
+        if self.grade_ce_weight:
+            ce = F.cross_entropy(logits, grades)
+            return bce + self.grade_ce_weight * ce, (bce, ce)
+        return bce, (bce, F.cross_entropy(logits.detach(), grades))
+
+
 def ordinal_bce(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
     logits = logits.float()
     # Log odds for P(grade >= k) derived directly from the five logits.

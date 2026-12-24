@@ -17,6 +17,7 @@ import pandas as pd
 import torch
 from torch.nn.functional import normalize
 
+from src.classification.training_progress import report_update, report_update_early_stopping
 from src.classification.retinal_metric.retinal_metric_evaluation import _collect
 from src.classification.retinal_metric.train_retinal_metric import (
     GIB,
@@ -353,10 +354,6 @@ def _snapshot(root, arm, protocol, model, optimizer, scheduler, history, early, 
             os.fsync(file.fileno())
         write_json(staging / "checkpoint.json", {**header, "state_sha256": sha256_file(staging / "state.pt")})
         staging.rename(checkpoint_dir)
-    if evaluation is not None:
-        print(f"{arm} development at {update}: macro F1 {evaluation['probe_macro_f1']:.4f}, "
-              f"DR0/DR1 AUC {evaluation['dr0_vs_dr1_probe_auc']:.4f}, "
-              f"effective rank {evaluation['development_effective_rank']:.2f}", flush=True)
     return early
 
 
@@ -424,7 +421,7 @@ def _advance(root, arm, target, settings, cfg, train, fit, dev, schedule, cache,
         if step % checkpoint_every == 0 or step == target:
             early = _snapshot(root, arm, protocol, model, optimizer, scheduler, history, early, initial_hashes,
                               train, schedule, fit, dev, cache, cfg, settings, device)
-            print(f"{arm} committed update {step} of {settings['updates']}", flush=True)
+            report_update(arm, step, settings["updates"], stats["loss"])
 
 
 def run_training(root, arms, *, until=None, resume=False):
@@ -456,5 +453,6 @@ def run_training(root, arms, *, until=None, resume=False):
                 if matched_early_stop(states, target, settings["early_stopping"]):
                     write_json(stop_file, {"update": target, "arms": arms, "states": states,
                                            "endpoint": "development common linear-probe macro F1"})
-                    print(f"Matched early stop at update {target}", flush=True)
+                    for arm, state in zip(arms, states, strict=True):
+                        report_update_early_stopping(arm, target, "probe_macro_f1", state["best"])
                     return

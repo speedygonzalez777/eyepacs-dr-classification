@@ -37,6 +37,9 @@ from src.autoencoders.inpainting.inpainting_experiment import (
 )
 from src.eyepacs_paths import project_path
 from src.research_io import sha256_file, write_json
+from src.classification.training_progress import (
+    TrainingProgress, report_checkpoint, report_early_stopping, report_epoch_start, report_losses,
+)
 
 
 DEFAULTS = {
@@ -133,8 +136,10 @@ def healthy_epoch(model, loader, device, *, optimizer=None, scaler=None,
     model.train(training)
     total, objective, count, coverage_total = 0., 0., 0, 0.
     context = torch.enable_grad if training else torch.no_grad
+    progress = TrainingProgress(len(loader)) if training else None
+    batches = progress.track(loader) if progress is not None else loader
     with context():
-        for batch in loader:
+        for batch in batches:
             if training and ((batch["level"] != 0).any() or any(s != "train" for s in batch["split"])):
                 raise ValueError("Only healthy training images may update gradients")
             if not training and ((batch["level"] != 0).any() or any(s != "val" for s in batch["split"])):
@@ -157,6 +162,8 @@ def healthy_epoch(model, loader, device, *, optimizer=None, scaler=None,
             objective += float(loss.detach())*n
             coverage_total += float((hidden.flatten(1).sum(1)/valid.flatten(1).sum(1)).sum())
             count += n
+            if progress is not None:
+                progress.update(objective/count)
     return {"masked_l1":total/count,"objective":objective/count,"hidden_fraction":coverage_total/count}
 
 
@@ -231,8 +238,8 @@ def main(argv=None):
     try:
         for epoch in range(state["start_epoch"],args.epochs+1):
             if state["epochs_without_improvement"] >= config["patience"]:
-                print("Early stopping counter already reached patience",flush=True)
                 break
+            report_epoch_start(epoch, args.epochs, sum(p.numel() for p in model.parameters() if p.requires_grad))
             train_loader.dataset.set_epoch(epoch)
             # Keep worker base seeds independent of previous validation calls.
             healthy_loader.generator.manual_seed(config["seed"])
@@ -274,8 +281,12 @@ def main(argv=None):
                 if isinstance(value,(float,int)):
                     writer.add_scalar(name,value,epoch)
             writer.flush()
-            print(f"Epoch {epoch}: train masked L1={train_stats['masked_l1']:.6f}; "
-                  f"healthy val={val_loss:.6f}; best epoch={state['best_epoch']}",flush=True)
+            report_losses(train_stats["objective"], val_loss)
+            if improved:
+                report_checkpoint(run_dir / "best_model.pt", "val_healthy_masked_l1", val_loss)
+            if state["epochs_without_improvement"] >= config["patience"]:
+                report_early_stopping("val_healthy_masked_l1", epoch=epoch, best=state["best_val_loss"])
+                break
     except KeyboardInterrupt:
         interrupted = True
         print("Interrupted. Resume last_checkpoint.pt to restart after its last completed epoch.",flush=True)
